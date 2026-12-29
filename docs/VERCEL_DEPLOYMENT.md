@@ -12,6 +12,8 @@ The database user must be able to create and modify the playground's tables and 
 
 Import the repository into Vercel, using the **repository root** as Root Directory. The root `app.py` exposes the FastAPI application. `vercel.json` sets the function duration and instructs uv to install the locked playground, PostgreSQL and provider extras. Leave the dashboard install-command override disabled so the repository's command is used. Do not use `apps/playground` as the root: the catalog and SDK download need files elsewhere in the repository.
 
+The install command uses `--no-editable` so the SDK is installed into the function's Python environment instead of depending on an editable-install path. Verify the function bundle on Vercel after deployment.
+
 Add these **server-side** environment variables to the Preview environment in Vercel:
 
 | Variable | Value |
