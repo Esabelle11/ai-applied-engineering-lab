@@ -397,7 +397,7 @@ def test_vercel_preview_uses_verified_tls_and_deployment_origin(
     monkeypatch.setenv("PLAYGROUND_DATABASE_URL", "host=db.example dbname=test sslmode=verify-full")
     monkeypatch.setenv("PLAYGROUND_DATABASE_CA_PEM", ca)
     monkeypatch.setenv("VERCEL_ENV", "preview")
-    monkeypatch.setenv("VERCEL_URL", "preview.example.vercel.app")
+    monkeypatch.setenv("VERCEL_URL", "preview-example.vercel.app")
     monkeypatch.delenv("PLAYGROUND_PUBLIC_ORIGIN", raising=False)
     monkeypatch.setattr(vercel_entrypoint.tempfile, "tempdir", str(tmp_path))
     captured: dict[str, object] = {}
@@ -410,11 +410,80 @@ def test_vercel_preview_uses_verified_tls_and_deployment_origin(
     monkeypatch.setattr(vercel_entrypoint, "create_public_app", create)
     assert vercel_entrypoint.create_vercel_app() == "app"
     config = captured["config"]
-    assert config.origin == "https://preview.example.vercel.app"
+    assert config.origin == "https://preview-example.vercel.app"
     assert captured["periodic_cleanup"] is False
     params = conninfo_to_dict(config.database_url)
     assert params["sslmode"] == "verify-full"
     assert Path(params["sslrootcert"]).read_text(encoding="ascii").strip() == ca
+
+
+def test_vercel_production_adds_only_its_deployment_origin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from apps.playground.backend import vercel_entrypoint
+
+    monkeypatch.setenv("PLAYGROUND_DATABASE_URL", "host=db.example dbname=test sslmode=verify-full")
+    monkeypatch.setenv(
+        "PLAYGROUND_DATABASE_CA_PEM", "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----"
+    )
+    monkeypatch.setenv("PLAYGROUND_PUBLIC_ORIGIN", "https://app.example")
+    monkeypatch.setenv("VERCEL_ENV", "production")
+    monkeypatch.setenv("VERCEL_URL", "deployment-example.vercel.app")
+    monkeypatch.setattr(vercel_entrypoint.tempfile, "tempdir", str(tmp_path))
+    captured: dict[str, Any] = {}
+
+    def create(config: PublicConfig, *, periodic_cleanup: bool) -> str:
+        captured["config"] = config
+        return "app"
+
+    monkeypatch.setattr(vercel_entrypoint, "create_public_app", create)
+    vercel_entrypoint.create_vercel_app()
+    assert captured["config"].origin == "https://app.example"
+    assert captured["config"].additional_origins == ("https://deployment-example.vercel.app",)
+    monkeypatch.setenv("VERCEL_URL", "attacker.example")
+    with pytest.raises(RuntimeError, match="hostname is invalid"):
+        vercel_entrypoint.create_vercel_app()
+
+
+def test_multiple_origins_require_matching_host_and_origin() -> None:
+    class Store:
+        def create_session(self) -> str:
+            return "test-session"
+
+    config = PublicConfig(
+        "host=/tmp dbname=unused",
+        "https://app.example",
+        additional_origins=("https://deployment-example.vercel.app",),
+    )
+    with TestClient(
+        create_public_app(config, store=Store(), periodic_cleanup=False),
+        base_url="https://app.example",
+    ) as client:
+        for host in ("app.example", "deployment-example.vercel.app"):
+            assert client.get("/api/mode", headers={"Host": host}).status_code == 200
+            assert (
+                client.post(
+                    "/api/session", headers={"Host": host, "Origin": f"https://{host}"}, json={}
+                ).status_code
+                == 200
+            )
+        assert client.get("/api/mode", headers={"Host": "unrelated.vercel.app"}).status_code == 400
+        assert (
+            client.post(
+                "/api/session",
+                headers={"Host": "deployment-example.vercel.app", "Origin": "https://app.example"},
+                json={},
+            ).status_code
+            == 403
+        )
+        assert (
+            client.post(
+                "/api/session",
+                headers={"Host": "app.example", "Origin": "https://unrelated.vercel.app"},
+                json={},
+            ).status_code
+            == 403
+        )
 
 
 def test_vercel_configuration_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -431,5 +500,32 @@ def test_vercel_configuration_fails_closed(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setenv(
         "PLAYGROUND_DATABASE_CA_PEM", "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----"
     )
-    with pytest.raises(RuntimeError, match="configuration or database connection failed"):
+    with pytest.raises(RuntimeError, match="must specify sslmode=verify-full"):
         vercel_entrypoint.create_vercel_app()
+
+
+def test_vercel_database_failure_does_not_expose_credentials(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from apps.playground.backend import vercel_entrypoint
+
+    monkeypatch.setenv(
+        "PLAYGROUND_DATABASE_URL",
+        "host=db.example user=test password=private-value sslmode=verify-full",
+    )
+    monkeypatch.setenv("PLAYGROUND_PUBLIC_ORIGIN", "https://preview.example")
+    monkeypatch.setenv(
+        "PLAYGROUND_DATABASE_CA_PEM", "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----"
+    )
+    monkeypatch.setattr(vercel_entrypoint.tempfile, "tempdir", str(tmp_path))
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        raise psycopg.OperationalError("private-value")
+
+    monkeypatch.setattr(vercel_entrypoint, "create_public_app", fail)
+    with pytest.raises(
+        RuntimeError, match="PostgreSQL connection or database initialization failed"
+    ) as exc:
+        vercel_entrypoint.create_vercel_app()
+    assert "private-value" not in str(exc.value)
+    assert not list(tmp_path.iterdir())

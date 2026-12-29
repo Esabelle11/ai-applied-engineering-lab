@@ -49,20 +49,22 @@ class PublicConfig:
     database_url: str = field(repr=False)
     origin: str
     limits: PublicLimits = field(default_factory=PublicLimits)
+    additional_origins: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        parsed = urlsplit(self.origin)
-        if (
-            parsed.scheme != "https"
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or parsed.path
-            or parsed.query
-            or parsed.fragment
-            or self.origin.endswith("/")
-        ):
-            raise ValueError("Public origin must be an exact HTTPS origin without a path")
+        for origin in (self.origin, *self.additional_origins):
+            parsed = urlsplit(origin)
+            if (
+                parsed.scheme != "https"
+                or not parsed.hostname
+                or parsed.username
+                or parsed.password
+                or parsed.path
+                or parsed.query
+                or parsed.fragment
+                or origin.endswith("/")
+            ):
+                raise ValueError("Public origin must be an exact HTTPS origin without a path")
         if not self.database_url.strip():
             raise ValueError("A shared PostgreSQL database is required")
         params = psycopg.conninfo.conninfo_to_dict(self.database_url)
@@ -172,15 +174,17 @@ def create_public_app(
         lifespan=lifespan,
     )
     app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
-    expected_host = urlsplit(config.origin).netloc.lower()
+    allowed_origins = (config.origin, *config.additional_origins)
+    origins_by_host = {urlsplit(origin).netloc.lower(): origin for origin in allowed_origins}
 
     @app.middleware("http")
     async def boundary(request: Request, call_next: Any) -> Any:
         rejected = None
-        if request.headers.get("host", "").lower() != expected_host:
+        expected_origin = origins_by_host.get(request.headers.get("host", "").lower())
+        if expected_origin is None:
             rejected = JSONResponse({"detail": "Invalid host"}, status_code=400)
         elif request.method in {"POST", "PUT", "PATCH", "DELETE"}:
-            if request.headers.get("origin") != config.origin:
+            if request.headers.get("origin") != expected_origin:
                 rejected = JSONResponse({"detail": "Invalid origin"}, status_code=403)
             else:
                 try:
