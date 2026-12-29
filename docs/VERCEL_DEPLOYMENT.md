@@ -10,7 +10,7 @@ The database user must be able to create and modify the playground's tables and 
 
 ## 2. Configure Vercel
 
-Import the repository into Vercel, using the **repository root** as Root Directory. The root `app.py` exposes the FastAPI application, `requirements.txt` provides the locked runtime dependencies, and `vercel.json` sets the function duration. Do not use `apps/playground` as the root: the catalog and SDK download need files elsewhere in the repository.
+Import the repository into Vercel, using the **repository root** as Root Directory. The root `app.py` exposes the FastAPI application. `vercel.json` sets the function duration and instructs uv to install the locked playground, PostgreSQL and provider extras. Leave the dashboard install-command override disabled so the repository's command is used. Do not use `apps/playground` as the root: the catalog and SDK download need files elsewhere in the repository.
 
 Add these **server-side** environment variables to the Preview environment in Vercel:
 
