@@ -87,6 +87,10 @@ class OpenAIProvider:
         self.close()
 
     def generate(self, request: LLMRequest) -> LLMResponse:
+        if request.reasoning_effort is not None:
+            raise CapabilityNotSupportedError(
+                "reasoning_effort is not supported by this adapter", provider=self.name
+            )
         payload: dict[str, Any] = {
             "model": request.model,
             "input": [

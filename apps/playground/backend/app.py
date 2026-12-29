@@ -13,13 +13,20 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from applied_ai.core.exceptions import LLMError
 
-from .service import COMPARISONS, EXAMPLES, compare, discover_patterns, execute
+from .service import (
+    EXAMPLES,
+    build_sdk_zip,
+    discover_patterns,
+    discover_sdk_modules,
+    execute,
+    fetch_free_models,
+)
 
 FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
 
@@ -46,11 +53,7 @@ class RunInput(BaseModel):
     example_id: str = Field(min_length=1, max_length=100)
     value: str = Field(min_length=1, max_length=500)
     live: bool = False
-
-
-class CompareInput(BaseModel):
-    comparison_id: str = Field(min_length=1, max_length=100)
-    value: str = Field(min_length=1, max_length=500)
+    model: str | None = Field(default=None, max_length=200)
 
 
 class Quota:
@@ -141,6 +144,10 @@ def create_app(config: PlaygroundConfig | None = None) -> FastAPI:
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/api/mode")
+    def mode() -> dict[str, str]:
+        return {"mode": "local"}
+
     @app.get("/api/settings")
     def settings(_auth: None = Depends(require_auth)) -> dict[str, Any]:
         return {
@@ -151,22 +158,49 @@ def create_app(config: PlaygroundConfig | None = None) -> FastAPI:
             "quotas": quota.status(),
         }
 
+    @app.get("/api/sdk/download")
+    def download_sdk(_auth: None = Depends(require_auth)) -> Response:
+        return Response(
+            build_sdk_zip(),
+            media_type="application/zip",
+            headers={"Content-Disposition": 'attachment; filename="applied-ai-sdk.zip"'},
+        )
+
     @app.get("/api/catalog")
     def catalog(_auth: None = Depends(require_auth)) -> dict[str, Any]:
         return {
             "patterns": discover_patterns(),
+            "sdk_modules": discover_sdk_modules(),
             "examples": [e.__dict__ for e in EXAMPLES],
-            "comparisons": list(COMPARISONS),
         }
 
+    @app.get("/api/free-models")
+    def free_models(_auth: None = Depends(require_auth)) -> dict[str, Any]:
+        if not config.enable_live:
+            raise HTTPException(403, detail="Live providers disabled")
+        import httpx
+
+        try:
+            return {"models": fetch_free_models()}
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise HTTPException(502, detail="OpenRouter model catalog unavailable") from exc
+
     @app.post("/api/run")
-    def run(payload: RunInput, _auth: None = Depends(require_auth)) -> dict[str, Any]:
+    def run(
+        payload: RunInput, request: Request, _auth: None = Depends(require_auth)
+    ) -> dict[str, Any]:
         if payload.live and not config.enable_live:
             raise HTTPException(403, detail="Live providers disabled; restart with explicit opt-in")
         quota.acquire(1)
         try:
             return {
-                "result": execute(payload.example_id, payload.value, live=payload.live),
+                "result": execute(
+                    payload.example_id,
+                    payload.value,
+                    live=payload.live,
+                    api_key=request.headers.get("x-openrouter-key"),
+                    model=payload.model,
+                ),
                 "quota": quota.status(),
             }
         except (ValueError, LookupError) as exc:
@@ -175,19 +209,6 @@ def create_app(config: PlaygroundConfig | None = None) -> FastAPI:
             raise HTTPException(
                 502, detail={"category": exc.category, "message": "Provider operation failed"}
             ) from exc
-        finally:
-            quota.release()
-
-    @app.post("/api/compare")
-    def comparisons(payload: CompareInput, _auth: None = Depends(require_auth)) -> dict[str, Any]:
-        quota.acquire(2)
-        try:
-            return {
-                "result": compare(payload.comparison_id, payload.value),
-                "quota": quota.status(),
-            }
-        except ValueError as exc:
-            raise HTTPException(400, detail=str(exc)) from exc
         finally:
             quota.release()
 

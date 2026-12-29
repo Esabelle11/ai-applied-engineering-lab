@@ -1,10 +1,22 @@
 # Explicit capability detection
 
-## Problem and context
+## What it does
 Illustrate a reusable model integration engineering capability without paid API calls. The example uses deterministic offline data and the shared `applied_ai` SDK.
 
-## Mechanism and implementation
+## How it works
 Check provider advertised capabilities before requesting schema-enforced output; fail rather than silently reducing correctness guarantees.
+
+## How to interpret the example
+
+The mock provider declares structured output unsupported, so the request fails explicitly instead of silently returning an unconstrained answer.
+
+## Observed offline example
+
+With the example’s fixed inputs, the offline run produces the following output:
+
+```text
+Structured output rejected: unsupported capability
+```
 
 ## Run offline
 
@@ -12,7 +24,7 @@ Check provider advertised capabilities before requesting schema-enforced output;
 uv run --locked python engineering_patterns/02_model_integration/model_capability_detection/run.py
 ```
 
-## Alternatives and tradeoffs
+## Tradeoffs and limitations
 A provider-level capability flag does not guarantee every model or schema is supported. Actual model compatibility may only be established by an API error.
 
 ## Failure modes

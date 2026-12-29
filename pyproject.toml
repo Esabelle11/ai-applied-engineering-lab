@@ -39,6 +39,7 @@ media = [
 local-kernel = ["ipykernel>=6,<7", "jupyter-client>=8,<9"]
 jev = ["typesafe-sdk>=0.7,<1"]
 agent-frameworks = ["langchain>=1,<2", "langgraph>=1,<2"]
+postgres = ["psycopg[binary]>=3.2,<4"]
 playground = [
   "fastapi>=0.115,<1",
   "httpx2>=2.13,<3",

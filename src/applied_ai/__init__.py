@@ -12,6 +12,14 @@ from applied_ai.core import (
     StructuredOutputSpec,
     TokenUsage,
 )
+from applied_ai.knowledge import Document, LexicalRetriever
+from applied_ai.orchestration import GraphNode, GraphSnapshot, StateGraph
+from applied_ai.orchestration.persistence import (
+    WorkflowCheckpointError,
+    WorkflowConflictError,
+    WorkflowStore,
+)
+from applied_ai.prompting import PromptTemplate
 from applied_ai.providers import MockProvider, ProviderFactory
 from applied_ai.reliability import ReliableProvider, RetryPolicy
 from applied_ai.settings import Settings
@@ -33,5 +41,14 @@ __all__ = [
     "Settings",
     "StructuredOutputSpec",
     "TokenUsage",
+    "WorkflowCheckpointError",
+    "WorkflowConflictError",
+    "WorkflowStore",
+    "Document",
+    "LexicalRetriever",
+    "GraphNode",
+    "GraphSnapshot",
+    "StateGraph",
+    "PromptTemplate",
     "__version__",
 ]

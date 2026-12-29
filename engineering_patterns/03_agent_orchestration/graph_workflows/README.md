@@ -1,10 +1,23 @@
 # Stateful graph and checkpoint resume
 
-## Problem and context
+## What it does
 Illustrate a reusable agent orchestration engineering capability without paid API calls. The example uses deterministic offline data and the shared `applied_ai` SDK.
 
-## Mechanism and implementation
+## How it works
 A deterministic manual state graph uses explicit nodes, bounded steps, immutable snapshots and continuation from a checkpoint. No LangGraph dependency is required.
+
+## How to interpret the example
+
+The graph pauses after its planning node, then resumes from that snapshot and prints the final answer. The sample state and answer are deterministic.
+
+## Observed offline example
+
+With the example’s fixed inputs, the offline run produces the following output:
+
+```text
+Checkpoint: respond, history=('plan',)
+Completed: True, answer=42
+```
 
 ## Run offline
 
@@ -12,7 +25,7 @@ A deterministic manual state graph uses explicit nodes, bounded steps, immutable
 uv run --locked python engineering_patterns/03_agent_orchestration/graph_workflows/run.py
 ```
 
-## Alternatives and tradeoffs
+## Tradeoffs and limitations
 Snapshots are in memory, not durable after process termination. Resuming a graph may repeat external side effects without idempotency controls. Bounded max_steps does not guarantee termination of a node callback.
 
 ## Failure modes

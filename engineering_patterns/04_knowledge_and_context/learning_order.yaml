@@ -1,0 +1,15 @@
+# Suggested learning order for the Pattern Library. Entries are pattern IDs.
+patterns:
+  - knowledge_and_context.document_ingestion
+  - knowledge_and_context.text_chunking
+  - knowledge_and_context.embedding_generation
+  - knowledge_and_context.vector_retrieval
+  - knowledge_and_context.rag_pipelines
+  - knowledge_and_context.citation_and_grounding
+  - knowledge_and_context.context_window_management
+  - knowledge_and_context.conversation_memory
+  - knowledge_and_context.long_term_memory
+  - knowledge_and_context.query_rewriting
+  - knowledge_and_context.hybrid_search
+  - knowledge_and_context.retrieval_reranking
+  - knowledge_and_context.retrieval_quality

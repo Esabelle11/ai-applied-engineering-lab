@@ -1,0 +1,17 @@
+# Suggested learning order for the Pattern Library. Entries are pattern IDs.
+patterns:
+  - agent_orchestration.single_agent
+  - agent_orchestration.manual_agent_loop
+  - agent_orchestration.state_management
+  - agent_orchestration.sequential_workflows
+  - agent_orchestration.conditional_routing
+  - agent_orchestration.graph_workflows
+  - agent_orchestration.tool_orchestration
+  - agent_orchestration.planner_executor
+  - agent_orchestration.human_in_the_loop
+  - agent_orchestration.checkpoint_and_resume
+  - agent_orchestration.agent_failure_recovery
+  - agent_orchestration.agent_handoffs
+  - agent_orchestration.multi_agent
+  - agent_orchestration.specialist_review_consensus
+  - agent_orchestration.parallel_workflows

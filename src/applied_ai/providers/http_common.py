@@ -5,6 +5,7 @@ Single attempt only: ``ReliableProvider`` supplies retries and deadlines.
 
 from __future__ import annotations
 
+import math
 import time
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -39,7 +40,8 @@ def retry_after(headers: Any) -> float | None:
     if value is None:
         return None
     try:
-        return max(0.0, float(value))
+        seconds = float(value)
+        return max(0.0, seconds) if math.isfinite(seconds) else None
     except ValueError:
         try:
             dt = parsedate_to_datetime(value)

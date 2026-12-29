@@ -1,0 +1,16 @@
+# Suggested learning order for the Pattern Library. Entries are pattern IDs.
+patterns:
+  - reliability_engineering.error_classification
+  - reliability_engineering.timeout_handling
+  - reliability.retry_mechanisms
+  - reliability_engineering.exponential_backoff
+  - reliability_engineering.jitter_strategies
+  - reliability_engineering.failure_recovery
+  - reliability_engineering.circuit_breakers
+  - reliability_engineering.provider_failover
+  - reliability_engineering.graceful_degradation
+  - reliability_engineering.rate_limiting
+  - reliability_engineering.request_queuing
+  - reliability_engineering.idempotency_and_deduplication
+  - reliability_engineering.output_validation
+  - reliability_engineering.structured_output_recovery

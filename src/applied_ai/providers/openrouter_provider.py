@@ -53,6 +53,10 @@ class OpenRouterProvider:
         self.close()
 
     def generate(self, request: LLMRequest) -> LLMResponse:
+        if request.reasoning_effort is not None:
+            raise CapabilityNotSupportedError(
+                "reasoning_effort is not supported by this adapter", provider=self.name
+            )
         if request.response_format is not None:
             raise CapabilityNotSupportedError(
                 "Structured JSON Schema support varies by OpenRouter model; no silent downgrade",

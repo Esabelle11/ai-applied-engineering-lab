@@ -6,7 +6,7 @@ The first release candidate is **0.8.0**. It is a **pre-1.0** Python library; th
 
 - **Python 3.12 and 3.13** are the CI targets; Python >=3.12 is declared, but newer unreleased versions are not promised.
 - Linux, macOS and Windows are CI targets for offline Python functionality.
-- Optional playground requires `--extra playground`, binds to localhost by default, and is not a multi-user hosted service.
+- The optional playground binds to localhost by default. Its separate public mode requires PostgreSQL and a trusted HTTPS ingress; see [public hosting status](PUBLIC_HOSTING_STATUS.md).
 - Docker is optional and used only by the sandboxed-Python engineering pattern; Docker installation/image and security posture are not verified by regular tests.
 - OpenRouter, OpenAI, Anthropic, Google and Ollama provider configurations are optional. Live model capabilities, endpoint contracts, pricing and availability can change without this project's release.
 
@@ -28,4 +28,4 @@ Deprecations should have a documented replacement, a test, and a changelog entry
 
 ## Dependency reproducibility
 
-Commit the real `uv.lock` produced by `uv lock` from a network-enabled developer machine. All CI installs use `uv sync --locked`. The lock must include optional extras and dev groups; changing `pyproject.toml` requires intentionally regenerating the lock. **This distributed ZIP has no lockfile:** it is not yet a reproducible, tagged release.
+The repository includes `uv.lock`, and CI installs use `uv sync --locked`. The lock includes optional extras and dev groups; changing `pyproject.toml` requires intentionally regenerating the lock. A lockfile alone does not establish that a release has passed its verification gates.

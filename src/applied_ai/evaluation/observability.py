@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -54,12 +55,14 @@ def token_total(usage: TokenUsage | None) -> int | None:
     return None if usage is None else usage.total_tokens
 
 
-def estimate_cost(usage: TokenUsage, *, input_per_token: float, output_per_token: float) -> float:
-    if min(input_per_token, output_per_token) < 0:
-        raise ValueError("Rates cannot be negative")
-    return (usage.input_tokens or 0) * input_per_token + (
-        usage.output_tokens or 0
-    ) * output_per_token
+def estimate_cost(
+    usage: TokenUsage, *, input_per_token: float, output_per_token: float
+) -> float | None:
+    if not all(math.isfinite(rate) and rate >= 0 for rate in (input_per_token, output_per_token)):
+        raise ValueError("Rates must be finite and non-negative")
+    if usage.input_tokens is None or usage.output_tokens is None:
+        return None
+    return usage.input_tokens * input_per_token + usage.output_tokens * output_per_token
 
 
 def tool_call_passed(name: str, arguments: Mapping[str, object], allowed: set[str]) -> bool:

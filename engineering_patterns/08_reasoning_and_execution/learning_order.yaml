@@ -1,0 +1,16 @@
+# Suggested learning order for the Pattern Library. Entries are pattern IDs.
+patterns:
+  - reasoning_and_execution.plan_execute_verify
+  - reasoning_and_execution.iterative_reasoning
+  - reasoning_and_execution.reasoning_budget_control
+  - reasoning_and_execution.stopping_conditions
+  - reasoning_and_execution.reflection_and_critique
+  - reasoning_and_execution.self_correction
+  - reasoning_and_execution.independent_verification
+  - reasoning_and_execution.mathematical_verification
+  - reasoning_and_execution.tool_augmented_reasoning
+  - reasoning_and_execution.parallel_tool_augmented_solver
+  - reasoning_and_execution.code_generation
+  - reasoning_and_execution.sandboxed_python_execution
+  - reasoning_and_execution.execution_feedback
+  - reasoning_and_execution.execution_failure_recovery

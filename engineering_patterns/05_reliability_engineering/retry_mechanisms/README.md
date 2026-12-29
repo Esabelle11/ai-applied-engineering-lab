@@ -1,10 +1,10 @@
 # Retry, Deadline, and Fallback — Reliability pattern
 
-## Problem
+## What it does
 Transient API failures (429, 5xx, connections, timeouts) must not automatically fail
 a request, but infinite retries can multiply cost and latency.
 
-## Mechanism
+## How it works
 `ReliableProvider` wraps any `LLMProvider`; underlying adapters remain
 **one HTTP request per `generate()` call**. It retries only errors marked
 `retryable`, respects `Retry-After`, propagates a remaining-time budget, and
@@ -16,6 +16,12 @@ It never silently ignores structured-output requirements.
 ```bash
 uv run --locked python engineering_patterns/05_reliability_engineering/retry_mechanisms/run.py
 ```
+
+## How to interpret the example
+
+The first fixture fails once then succeeds on attempt two; the second reaches a configured fallback. Both provider responses are mocks.
+
+## Observed offline example
 
 Expected deterministic results:
 

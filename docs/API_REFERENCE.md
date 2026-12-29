@@ -162,6 +162,92 @@ Settings(provider: 'str' = 'mock', model: 'str' = 'mock-model', request_timeout_
 Settings(provider: 'str' = 'mock', model: 'str' = 'mock-model', request_timeout_seconds: 'float' = 30.0, max_retries: 'int' = 2, allow_live: 'bool' = False) -> None
 ```
 
+## Workflow persistence
+
+### `WorkflowCheckpointError`
+
+Defined in [`applied_ai.orchestration.persistence`](../src/applied_ai/orchestration/persistence.py).
+
+A checkpoint is corrupt or incompatible with the supplied graph.
+
+### `WorkflowConflictError`
+
+Defined in [`applied_ai.orchestration.persistence`](../src/applied_ai/orchestration/persistence.py).
+
+Workflow is running, requires resolution, or its owner changed.
+
+### `WorkflowStore`
+
+Defined in [`applied_ai.orchestration.persistence`](../src/applied_ai/orchestration/persistence.py).
+
+Store versioned snapshots; each operation uses an independent transaction.
+
+```python
+WorkflowStore(connect: 'Callable[[], Any]', *, postgres: 'bool' = False) -> 'None'
+```
+
+## Learning primitives
+
+### `Document`
+
+Defined in [`applied_ai.knowledge`](../src/applied_ai/knowledge/__init__.py).
+
+Document(id: 'str', text: 'str')
+
+```python
+Document(id: 'str', text: 'str') -> None
+```
+
+### `GraphNode`
+
+Defined in [`applied_ai.orchestration`](../src/applied_ai/orchestration/__init__.py).
+
+Return a fresh mapping of updates and a next-node identifier or None.
+
+```python
+GraphNode(run: 'Callable[[Mapping[str, str]], tuple[Mapping[str, str], str | None]]') -> None
+```
+
+### `GraphSnapshot`
+
+Defined in [`applied_ai.orchestration`](../src/applied_ai/orchestration/__init__.py).
+
+GraphSnapshot(next_node: 'str \| None', data: 'Mapping[str, str]', history: 'tuple[str, ...]' = ())
+
+```python
+GraphSnapshot(next_node: 'str | None', data: 'Mapping[str, str]', history: 'tuple[str, ...]' = ()) -> None
+```
+
+### `LexicalRetriever`
+
+Defined in [`applied_ai.knowledge`](../src/applied_ai/knowledge/__init__.py).
+
+No public class-level docstring; inspect implementation.
+
+```python
+LexicalRetriever(documents: 'Sequence[Document]') -> 'None'
+```
+
+### `PromptTemplate`
+
+Defined in [`applied_ai.prompting`](../src/applied_ai/prompting/__init__.py).
+
+PromptTemplate(template: 'str')
+
+```python
+PromptTemplate(template: 'str') -> None
+```
+
+### `StateGraph`
+
+Defined in [`applied_ai.orchestration`](../src/applied_ai/orchestration/__init__.py).
+
+No public class-level docstring; inspect implementation.
+
+```python
+StateGraph(nodes: 'Mapping[str, GraphNode]', start: 'str') -> 'None'
+```
+
 ## Minimal offline example
 
 ```python

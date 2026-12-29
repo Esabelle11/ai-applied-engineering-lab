@@ -30,6 +30,15 @@ SECTIONS = {
     },
     "Reliability": {"ReliableProvider", "RetryPolicy", "LLMError"},
     "Configuration": {"RuntimeConfig", "Settings"},
+    "Workflow persistence": {"WorkflowStore", "WorkflowConflictError", "WorkflowCheckpointError"},
+    "Learning primitives": {
+        "Document",
+        "LexicalRetriever",
+        "GraphNode",
+        "GraphSnapshot",
+        "StateGraph",
+        "PromptTemplate",
+    },
 }
 
 
@@ -56,6 +65,8 @@ def generate() -> str:
             module = source.__name__ if source else "applied_ai"
             if module.startswith("applied_ai."):
                 link = "../src/" + module.replace(".", "/") + ".py"
+                if not (ROOT / "docs" / link).is_file():
+                    link = "../src/" + module.replace(".", "/") + "/__init__.py"
             else:
                 link = "../src/applied_ai/__init__.py"
             description = (

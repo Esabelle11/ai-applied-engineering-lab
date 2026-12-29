@@ -1,0 +1,14 @@
+# Suggested learning order for the Pattern Library. Entries are pattern IDs.
+patterns:
+  - model_integration.basic_api_integration
+  - model_integration.provider_abstraction
+  - model_integration.model_response_normalization
+  - model_integration.model_capability_detection
+  - model_integration.local_model_inference
+  - model_integration.streaming_responses
+  - model_integration.async_inference
+  - model_integration.parallel_model_execution
+  - model_integration.multi_model_routing
+  - model_integration.function_calling
+  - model_integration.jev_typed_decisions
+  - model_integration.multimodal_input

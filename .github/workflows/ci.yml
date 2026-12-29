@@ -3,21 +3,24 @@ name: CI
 on:
   push:
     branches: [main]
+    tags: ['v*']
   pull_request:
+  schedule:
+    - cron: '23 4 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    name: Python ${{ matrix.python-version }} / ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+  pull-request-tests:
+    name: PR tests / Python ${{ matrix.python-version }}
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ["3.12", "3.13"]
+        python-version: ['3.12', '3.13']
     env:
       UV_PYTHON: ${{ matrix.python-version }}
     steps:
@@ -29,8 +32,51 @@ jobs:
           enable-cache: true
       - name: Set up Python
         run: uv python install ${{ matrix.python-version }}
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev --extra providers --extra playground
+      - name: Offline tests
+        run: uv run --offline --locked pytest -q
+
+  platform-tests:
+    name: Platform tests / Python ${{ matrix.python-version }} / ${{ matrix.os }}
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ['3.12', '3.13']
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Set up uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          enable-cache: true
+      - name: Set up Python
+        run: uv python install ${{ matrix.python-version }}
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev --extra providers --extra playground
+      - name: Offline tests
+        run: uv run --offline --locked pytest -q
+
+  quality:
+    name: Quality, handbook, and package
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: '3.12'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Set up uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          enable-cache: true
+      - name: Set up Python
+        run: uv python install 3.12
       - name: Require real lockfile
-        shell: bash
         run: test -s uv.lock || (echo 'Commit a genuine uv.lock before CI can pass' >&2; exit 1)
       - name: Install locked dependencies
         run: uv sync --locked --group dev --extra providers --extra playground
@@ -49,11 +95,45 @@ jobs:
         run: |
           uv run --locked python scripts/check_no_secrets.py
           uv run --locked python scripts/security_static_check.py
-      - name: Test
-        run: uv run --offline --locked pytest -q
       - name: All offline handbook patterns
         run: uv run --offline --locked python scripts/run_all_patterns.py
       - name: All offline case studies
         run: uv run --offline --locked python scripts/run_all_case_studies.py
       - name: Wheel and source distribution
         run: uv build
+      - name: Install downloaded SDK ZIP in a clean environment
+        run: uv run --locked python -m scripts.check_sdk_zip
+
+  public-postgres:
+    name: Public playground / PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust # Isolated CI service only.
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      UV_PYTHON: '3.12'
+      AI_LAB_TEST_POSTGRES_DSN: 'host=127.0.0.1 port=5432 dbname=postgres user=postgres sslmode=disable'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Set up uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+        with:
+          enable-cache: true
+      - name: Set up Python
+        run: uv python install 3.12
+      - name: Install locked dependencies
+        run: uv sync --locked --group dev --extra providers --extra playground --extra postgres
+      - name: Test public sessions and workflow persistence
+        run: uv run --offline --locked pytest -q tests/test_public_playground.py tests/test_durable_workflows.py

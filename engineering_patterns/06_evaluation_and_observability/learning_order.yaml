@@ -1,0 +1,16 @@
+# Suggested learning order for the Pattern Library. Entries are pattern IDs.
+patterns:
+  - evaluation_and_observability.evaluation_dataset_design
+  - evaluation_and_observability.response_quality
+  - evaluation_and_observability.regression_testing
+  - evaluation_and_observability.tracing_and_logging
+  - evaluation_and_observability.token_usage_tracking
+  - evaluation_and_observability.cost_tracking
+  - evaluation_and_observability.latency_benchmarking
+  - evaluation_and_observability.failure_analysis
+  - evaluation_and_observability.hallucination_detection
+  - evaluation_and_observability.rag_evaluation
+  - evaluation_and_observability.tool_call_evaluation
+  - evaluation_and_observability.agent_evaluation
+  - evaluation_and_observability.llm_as_judge
+  - evaluation_and_observability.implementation_readiness_gate

@@ -1,18 +1,34 @@
 # Basic API Integration — Provider-neutral generation
 
-## Problem
+## What it does
 A demonstration should not need to rewrite its prompt or response-processing code
 when switching from an offline fake model to a live provider.
 
-## Mechanism
+## How it works
 Both adapters implement `LLMProvider.generate(LLMRequest) -> LLMResponse`.
 The SDK normalizes token usage, request ID, provider name, and latency when available.
 
-## Run (offline)
+## How to interpret the example
+
+The default run sends one request to the mock provider and shows normalized response fields. Optional live behavior requires separate provider configuration and authorization.
+
+## Observed offline example
+
+With the example’s fixed inputs, the offline run produces the following output:
+
+```text
+Provider: mock | Model: mock-model
+Response: RAG grounds a model's answer in retrieved documents.
+Usage: None | Latency: 0.0s
+```
+
+## Run offline
 
 ```bash
 uv run --locked python engineering_patterns/02_model_integration/basic_api_integration/run.py
 ```
+
+## Example and notes
 
 Expected response: `RAG grounds a model's answer in retrieved documents.`
 
@@ -22,6 +38,8 @@ Expected response: `RAG grounds a model's answer in retrieved documents.`
 export OPENAI_API_KEY="YOUR_KEY"  # configure locally, NEVER commit this value
 uv run --locked python engineering_patterns/02_model_integration/basic_api_integration/run.py --provider openai --model gpt-4.1-mini
 ```
+
+## Example and notes
 
 The live adapter uses the OpenAI **Responses API** (`POST /v1/responses`)
 with `store=false`. It needs the optional `openai` project extra (`httpx`).

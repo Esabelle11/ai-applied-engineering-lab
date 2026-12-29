@@ -6,16 +6,12 @@
 
 ## Start here
 
-Requirements: Python **3.12 or 3.13**, [uv](https://docs.astral.sh/uv/), Git. CI targets Linux, macOS, Windows; Python 3.12 and 3.13. From a clean extracted checkout:
+Requirements: Python **3.12 or 3.13**, [uv](https://docs.astral.sh/uv/), Git. CI targets Linux, macOS, Windows; Python 3.12 and 3.13. If your checkout or archive has no `uv.lock`, generate one with `uv lock` on a network-enabled machine first. From a checkout with a lockfile:
 
 ```bash
-# Generate and COMMIT the genuine lockfile on a machine with PyPI access
-uv lock
 uv sync --locked --group dev --extra providers --extra playground
 
-uv run --offline --locked pytest -q. 
-or 
-uv run --locked python -m pytest -q
+uv run --offline --locked python -m pytest -q
 
 uv run --offline --locked python scripts/run_all_patterns.py
 uv run --offline --locked python scripts/run_all_case_studies.py
@@ -33,6 +29,8 @@ The default provider is a **deterministic offline mock**. To change providers, s
 | `[case_studies/](case_studies/README.md)`                 | Four SDK-composed examples: Prompt Forge, WhyBuddy, Debate, and CitizenAssist              |
 | `[apps/playground/](docs/PLAYGROUND.md)`                  | Optional localhost FastAPI + static UI; approved examples only                             |
 | `[docs/API_REFERENCE.md](docs/API_REFERENCE.md)`          | Generated stable import surface (`applied_ai.__all__`)                                     |
+| `[docs/SDK_GUIDE.md](docs/SDK_GUIDE.md)`                  | Supported SDK capabilities, examples, and limitations                                      |
+| `[docs/WORKFLOW_PERSISTENCE.md](docs/WORKFLOW_PERSISTENCE.md)` | Durable workflow snapshots and resume boundaries                                      |
 | `[docs/PATTERN_CATALOG.md](docs/PATTERN_CATALOG.md)`      | Generated pattern catalog and quick links                                                  |
 
 
@@ -66,17 +64,13 @@ uv run --locked --extra playground python -m apps.playground.backend
 
 Live mode requires an explicitly authorized server start and a long random `PLAYGROUND_TOKEN`. For the token to reach the FastAPI process, export it in the **same shell** or launch via `uv run --env-file .env --locked ...` (a preexisting shell variable may override `.env`). The Access dialog is for the playground token, not your provider API key. See the [playground security/access guide](docs/PLAYGROUND.md).
 
+The workbench has a separate field for an OpenRouter key. A PostgreSQL-backed public mode is also available behind a trusted HTTPS ingress; see its [deployment requirements and verification status](docs/PUBLIC_HOSTING_STATUS.md) before hosting it.
+
 ## Development and release verification
 
 ```bash
 uv run --locked ruff check .
-if have error:
-uv run --locked ruff check . --fix --unsafe-fixes
-
 uv run --locked ruff format --check .
-if have error:
-uv run --locked ruff format .
-
 uv run --locked mypy src
 uv run --locked python scripts/validate_patterns.py
 uv run --locked python scripts/generate_catalog.py --check

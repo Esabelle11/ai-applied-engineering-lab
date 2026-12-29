@@ -1,0 +1,13 @@
+# Suggested learning order for the Pattern Library. Entries are pattern IDs.
+patterns:
+  - prompt_engineering.requirements_clarification
+  - prompt_engineering.zero_shot_prompting
+  - prompt_engineering.few_shot_prompting
+  - prompt_engineering.prompt_templates
+  - prompt_engineering.dynamic_prompt_construction
+  - prompt_engineering.structured_outputs
+  - prompt_engineering.prompt_chaining
+  - prompt_engineering.prompt_injection_defense
+  - prompt_engineering.prompt_evaluation
+  - prompt_engineering.prompt_versioning
+  - prompt_engineering.prompt_optimization

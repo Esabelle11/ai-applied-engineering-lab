@@ -5,8 +5,13 @@ No shell execution, no arbitrary module imports, no Docker access, no generated 
 
 from __future__ import annotations
 
+import ast
+import io
+import json
 import re
+import zipfile
 from dataclasses import asdict, dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from time import perf_counter
 from typing import Any
@@ -14,16 +19,107 @@ from typing import Any
 import yaml
 
 from applied_ai.core import LLMRequest, Message
-from applied_ai.core.exceptions import RateLimitError
 from applied_ai.knowledge import Document, LexicalRetriever, answer_with_context
 from applied_ai.orchestration import GraphNode, StateGraph
 from applied_ai.prompting import PromptTemplate
 from applied_ai.providers.factory import ProviderFactory
 from applied_ai.providers.mock import MockProvider
 from applied_ai.reasoning import VerificationLoop
-from applied_ai.reliability import ReliableProvider, RetryPolicy
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def build_sdk_zip() -> bytes:
+    """Build an installable SDK source archive from a fixed allowlist."""
+    root = ROOT.resolve()
+    package = root / "src" / "applied_ai"
+    required = [root / "pyproject.toml", root / "README.md", root / "LICENSE"]
+    if (
+        not package.is_dir()
+        or package.is_symlink()
+        or any(not path.is_file() or path.is_symlink() for path in required)
+    ):
+        raise FileNotFoundError("SDK packaging files are unavailable")
+    files = list(required)
+    for path in sorted(package.rglob("*")):
+        if path.name != "py.typed" and path.suffix != ".py":
+            continue
+        if not path.is_file() or not path.resolve().is_relative_to(package.resolve()):
+            continue
+        if any(
+            part.is_symlink()
+            for part in (path, *path.parents)
+            if part != package and part.is_relative_to(package)
+        ):
+            continue
+        files.append(path)
+    if (package / "__init__.py") not in files:
+        raise FileNotFoundError("SDK package is unavailable")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in files:
+            archive.write(path, f"applied-ai-sdk/{path.relative_to(root).as_posix()}")
+        archive.writestr(
+            "applied-ai-sdk/INSTALL_SDK.md",
+            "# Install the Python SDK\n\n"
+            "Requires Python 3.12 or newer. From this extracted directory, run:\n\n"
+            "```bash\npython -m pip install .\n```\n\n"
+            "This installs the SDK and its required dependencies. Optional provider "
+            "dependencies can be installed with `python -m pip install '.[providers]'`. "
+            "The full project README describes the repository and may mention files "
+            "that are not included in this SDK-only archive.\n",
+        )
+    return output.getvalue()
+
+
+def discover_sdk_modules() -> list[dict[str, Any]]:
+    """Return SDK Python files and their definitions without importing or executing them."""
+    root = ROOT / "src" / "applied_ai"
+    if not root.is_dir():
+        return []
+
+    def describe(path: Path) -> dict[str, Any]:
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(path))
+        members = []
+        for node in tree.body:
+            if isinstance(
+                node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ) and not node.name.startswith("_"):
+                members.append(
+                    {
+                        "name": node.name,
+                        "kind": "class" if isinstance(node, ast.ClassDef) else "function",
+                        "description": (ast.get_docstring(node) or "").split("\n", 1)[0],
+                    }
+                )
+        return {"path": path.relative_to(root).as_posix(), "source": source, "members": members}
+
+    def safe(path: Path) -> bool:
+        return (
+            path.is_file()
+            and path.resolve().is_relative_to(root.resolve())
+            and not any(
+                part.is_symlink()
+                for part in [path, *path.parents]
+                if part != root and part.is_relative_to(root)
+            )
+        )
+
+    modules = []
+    root_files = [describe(path) for path in sorted(root.glob("*.py")) if safe(path)]
+    if root_files:
+        modules.append({"name": "(root)", "files": root_files})
+    for directory in sorted(root.iterdir()):
+        if (
+            directory.is_symlink()
+            or not directory.is_dir()
+            or not (directory / "__init__.py").is_file()
+        ):
+            continue
+        files = [describe(path) for path in sorted(directory.rglob("*.py")) if safe(path)]
+        modules.append({"name": directory.name, "files": files})
+    return modules
 
 
 @dataclass(frozen=True)
@@ -60,15 +156,6 @@ EXAMPLES = (
         True,
     ),
     ExampleSpec(
-        "retry",
-        "Recover from a transient failure",
-        "05 Reliability Engineering",
-        "A simulated rate limit is retried using the SDK reliability wrapper.",
-        "prompt",
-        "Short request",
-        "Explain exponential backoff.",
-    ),
-    ExampleSpec(
         "grounded_retrieval",
         "Source-aware retrieval",
         "04 Knowledge & Context",
@@ -95,46 +182,164 @@ EXAMPLES = (
         "Math task (demo uses 17 × 23 + 9)",
         "Compute 17 * 23 + 9",
     ),
+    ExampleSpec(
+        "case_prompt_forge",
+        "Prompt Forge replay",
+        "Case studies",
+        "Replay a fixed prompt-analysis fixture; no model call is made.",
+        "fixture",
+        "Fixed replay",
+        "Show Prompt Forge replay",
+    ),
+    ExampleSpec(
+        "case_citizen_assist",
+        "CitizenAssist replay",
+        "Case studies",
+        "Replay a synthetic report decision; no report is submitted.",
+        "fixture",
+        "Fixed replay",
+        "Show CitizenAssist replay",
+    ),
+    ExampleSpec(
+        "case_debate",
+        "Autonomous Debate replay",
+        "Case studies",
+        "Read a fixed debate transcript; no media is served.",
+        "fixture",
+        "Fixed replay",
+        "Show Debate replay",
+    ),
+    ExampleSpec(
+        "case_whybuddy",
+        "WhyBuddy replay",
+        "Case studies",
+        "Read a fixed lesson; no media is served or generated.",
+        "fixture",
+        "Fixed replay",
+        "Show WhyBuddy replay",
+    ),
+    ExampleSpec(
+        "case_loop_agent",
+        "Loop Tool Agent overview",
+        "Case studies",
+        "Illustrate the bounded tool loop; no Python or model-generated code runs.",
+        "fixture",
+        "Fixed illustration",
+        "Show tool loop overview",
+    ),
 )
 INDEX = {example.id: example for example in EXAMPLES}
+
+
+def fetch_free_models() -> list[dict[str, str]]:
+    import httpx
+
+    response = httpx.get("https://openrouter.ai/api/v1/models", timeout=10.0)
+    response.raise_for_status()
+    models = response.json()["data"]
+    if not isinstance(models, list):
+        raise ValueError("Invalid model catalog")
+    free = []
+    for item in models:
+        if not isinstance(item, dict):
+            continue
+        model_id, pricing = item.get("id"), item.get("pricing")
+        if not isinstance(model_id, str) or not isinstance(pricing, dict):
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:free", model_id):
+            continue
+        try:
+            free_tokens = (
+                Decimal(str(pricing["prompt"])) == 0 and Decimal(str(pricing["completion"])) == 0
+            )
+        except (KeyError, InvalidOperation):
+            continue
+        if free_tokens:
+            free.append({"id": model_id, "name": str(item.get("name") or model_id)[:200]})
+    return free
+
+
+def lesson_overview(markdown: str) -> str:
+    """Remove the repeated title and run sections from a normalized lesson."""
+    result: list[str] = []
+    skipping_run = False
+    in_fence = False
+    for line in markdown.splitlines():
+        if line.startswith("```") or line.startswith("~~~"):
+            in_fence = not in_fence
+        if not in_fence and re.match(r"^#\s+", line):
+            continue
+        if not in_fence and re.match(r"^##\s+", line):
+            skipping_run = bool(re.match(r"^##\s+run\b", line, re.IGNORECASE))
+            if skipping_run:
+                continue
+        if not skipping_run:
+            result.append(line)
+    return "\n".join(result).strip()
 
 
 def discover_patterns() -> list[dict[str, Any]]:
     """Read handbook manifests for discovery only; never execute their entrypoints."""
     results: list[dict[str, Any]] = []
-    for path in sorted((ROOT / "engineering_patterns").glob("0[1-8]_*/**/pattern.yaml")):
+    category_order: dict[str, dict[str, int]] = {}
+    for order_file in (ROOT / "engineering_patterns").glob("0[1-9]_*/learning_order.yaml"):
+        try:
+            config = yaml.safe_load(order_file.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            continue
+        if not isinstance(config, dict) or not isinstance(config.get("patterns"), list):
+            continue
+        ids = config["patterns"]
+        if not all(isinstance(item, str) for item in ids) or len(set(ids)) != len(ids):
+            continue
+        category_order[order_file.parent.name] = {item: index for index, item in enumerate(ids)}
+    for path in sorted((ROOT / "engineering_patterns").glob("0[1-9]_*/**/pattern.yaml")):
         if path.parent.parent.name.startswith("_"):
             continue
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
         if not isinstance(data, dict):
             continue
-        results.append(
-            {
-                "id": str(data.get("id", "")),
-                "name": str(data.get("name", "")),
-                "category": path.parent.parent.name,
-                "status": str(data.get("status", "")),
-                "offline": bool(data.get("supports_offline_testing", False)),
-                "playground_example": next(
-                    (
-                        e.id
-                        for e in EXAMPLES
-                        if (
-                            (e.id == "generation" and path.parent.name == "basic_api_integration")
-                            or (e.id == "retry" and path.parent.name == "retry_mechanisms")
-                            or (
-                                e.id == "prompt_template" and path.parent.name == "prompt_templates"
-                            )
-                            or (
-                                e.id == "grounded_retrieval"
-                                and path.parent.name == "lexical_retrieval"
-                            )
+        entry = {
+            "id": str(data.get("id", "")),
+            "name": str(data.get("name", "")),
+            "category": path.relative_to(ROOT / "engineering_patterns").parts[0],
+            "status": str(data.get("status", "")),
+            "offline": bool(data.get("supports_offline_testing", False)),
+            "playground_example": next(
+                (
+                    e.id
+                    for e in EXAMPLES
+                    if (
+                        (e.id == "generation" and path.parent.name == "basic_api_integration")
+                        or (e.id == "prompt_template" and path.parent.name == "prompt_templates")
+                        or (
+                            e.id == "grounded_retrieval" and path.parent.name == "lexical_retrieval"
                         )
-                    ),
-                    None,
+                    )
                 ),
-            }
+                None,
+            ),
+        }
+        category = entry["category"]
+        directory = path.parent.resolve()
+        patterns_root = (ROOT / "engineering_patterns").resolve()
+        root = (patterns_root / category).resolve()
+        if root.parent == patterns_root and directory != root and directory.is_relative_to(root):
+            for key, filename in (("lesson", "README.md"), ("source_code", "run.py")):
+                source = directory / filename
+                if source.is_file() and source.resolve().parent == directory:
+                    entry[key] = source.read_text(encoding="utf-8")[:32000]
+            if "lesson" in entry:
+                entry["overview"] = lesson_overview(entry["lesson"])
+        results.append(entry)
+    results.sort(
+        key=lambda entry: (
+            entry["category"],
+            category_order.get(entry["category"], {}).get(entry["id"], float("inf")),
+            entry["name"].casefold(),
+            entry["id"],
         )
+    )
     return results
 
 
@@ -170,15 +375,27 @@ def _result(
     }
 
 
-def _live_generate(example: str, text: str) -> dict[str, Any]:
-    selected = ProviderFactory(dotenv=ROOT / ".env").create(allow_live=True)
-    provider = selected.provider
+def _live_generate(
+    example: str, text: str, *, api_key: str | None = None, model: str | None = None
+) -> dict[str, Any]:
+    if api_key is None:
+        selected = ProviderFactory(dotenv=ROOT / ".env").create(allow_live=True)
+        provider, model_id = selected.provider, selected.model
+    else:
+        from applied_ai.providers.openrouter_provider import OpenRouterProvider
+
+        model_id = model or "openrouter/free"
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:free|openrouter/free", model_id):
+            raise ValueError("Choose the free router or a free model")
+        if not api_key.strip() or len(api_key) > 512:
+            raise ValueError("A valid OpenRouter key is required")
+        provider = OpenRouterProvider(api_key=api_key)
     try:
         if provider.name == "mock":
             raise ValueError("Live mode requires a non-mock provider in .env")
         response = provider.generate(
             LLMRequest(
-                selected.model,
+                model_id,
                 (Message("user", text),),
                 # Reasoning models may spend output budget before emitting text.
                 # Keep enough headroom for both reasoning and the bounded reply.
@@ -204,7 +421,14 @@ def _live_generate(example: str, text: str) -> dict[str, Any]:
             close()
 
 
-def execute(example_id: str, value: str, *, live: bool = False) -> dict[str, Any]:
+def execute(
+    example_id: str,
+    value: str,
+    *,
+    live: bool = False,
+    api_key: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
     """Whitelisted, bounded SDK calls; never call arbitrary Python from user content."""
     if example_id not in INDEX:
         raise ValueError("Unknown executable example")
@@ -219,9 +443,64 @@ def execute(example_id: str, value: str, *, live: bool = False) -> dict[str, Any
             if example_id == "prompt_template"
             else value
         )
-        return _live_generate(example_id, text)
+        if api_key is None:
+            return _live_generate(example_id, text)
+        return _live_generate(example_id, text, api_key=api_key, model=model)
 
     start = perf_counter()
+    if example_id.startswith("case_"):
+        if value != INDEX[example_id].default:
+            raise ValueError("This demo only shows its fixed replay; use the displayed input")
+        payload: dict[str, Any]
+        if example_id == "case_prompt_forge":
+            from case_studies.prompt_forge.run import DEFAULT_PROMPT, captured_portfolio_analysis
+
+            payload = {"prompt": DEFAULT_PROMPT, "analysis": captured_portfolio_analysis()}
+        elif example_id == "case_citizen_assist":
+            from case_studies.citizen_assist.run import replay as citizen_replay
+
+            citizen = citizen_replay()
+            payload = {
+                "message": citizen.message,
+                "decision": asdict(citizen.decision),
+                "route": asdict(citizen.route) if citizen.route else None,
+                "routing_status": citizen.routing_status,
+            }
+        elif example_id == "case_debate":
+            from case_studies.autonomous_debate.run import replay as debate_replay
+
+            debate = debate_replay()
+            payload = {
+                "topic": debate.topic,
+                "transcript": [asdict(turn) for turn in debate.transcript],
+            }
+        elif example_id == "case_whybuddy":
+            from case_studies.whybuddy.run import replay as whybuddy_replay
+
+            lesson = whybuddy_replay()
+            payload = {"question": lesson.question, "script": lesson.script}
+        elif example_id == "case_loop_agent":
+            payload = {
+                "example": "A model requests a calculation and receives tool feedback.",
+                "sequence": ["request verification", "tool step omitted", "answer after feedback"],
+                "execution": "Illustration only; no model or Python execution occurred.",
+            }
+        else:
+            raise ValueError("Unknown executable example")
+        return _result(
+            example=example_id,
+            input_text=value,
+            output=json.dumps(payload, ensure_ascii=False, indent=2),
+            provider="illustration" if example_id == "case_loop_agent" else "replay",
+            model="static" if example_id == "case_loop_agent" else "stored-fixture",
+            elapsed=perf_counter() - start,
+            trace=[{"step": "load fixed replay", "status": "completed"}],
+            notes=(
+                "Fixed illustration; no model or code was run."
+                if example_id == "case_loop_agent"
+                else "Fixed replay; no user input was sent to a model or external service."
+            ),
+        )
     if example_id == "generation":
         response = MockProvider(
             default_text="A language model uses retrieved passages to ground its reply."
@@ -249,34 +528,6 @@ def execute(example_id: str, value: str, *, live: bool = False) -> dict[str, Any
                 {"step": "PromptTemplate.render", "status": "completed"},
                 {"step": "MockProvider.generate", "status": "completed"},
             ],
-        )
-
-    if example_id == "retry":
-        provider = MockProvider(
-            default_text="Recovered after one rate-limit failure.",
-            faults=[RateLimitError("synthetic 429")],
-        )
-        wrapper = ReliableProvider(
-            provider,
-            policy=RetryPolicy(
-                max_attempts=2,
-                initial_delay_seconds=0,
-                jitter=False,
-            ),
-        )
-        reply = wrapper.generate(LLMRequest("mock-model", (Message("user", value),)))
-        assert reply.reliability is not None
-        return _result(
-            example=example_id,
-            input_text=value,
-            output=reply.text,
-            elapsed=perf_counter() - start,
-            attempts=reply.reliability.attempts,
-            trace=[
-                {"step": "provider.generate", "status": "rate_limit", "attempt": 1},
-                {"step": "provider.generate", "status": "completed", "attempt": 2},
-            ],
-            validation={"status": "passed", "check": "retry_recovery"},
         )
 
     if example_id == "grounded_retrieval":
@@ -390,89 +641,3 @@ def execute(example_id: str, value: str, *, live: bool = False) -> dict[str, Any
             notes="Fixed synthetic math fixture; input text does not change the problem.",
         )
     raise AssertionError("Unreachable example")
-
-
-COMPARISONS = (
-    {
-        "id": "retry_recovery",
-        "title": "No retry versus bounded retry",
-        "description": "Identical synthetic 429 then recovery sequence; neither branch uses the network.",
-    },
-    {
-        "id": "prompt_construction",
-        "title": "Direct versus template prompt",
-        "description": "Identical topic; compare input transformation, not answer quality.",
-    },
-)
-
-
-def compare(comparison_id: str, value: str) -> dict[str, Any]:
-    if not isinstance(value, str) or not value.strip() or len(value) > 500:
-        raise ValueError("Comparison input must contain 1–500 characters")
-    if comparison_id == "retry_recovery":
-        outcomes: list[dict[str, Any]] = []
-        for strategy, tries in (("no_retry", 1), ("bounded_retry", 2)):
-            provider = MockProvider(
-                default_text="Recovered after transient error", faults=[RateLimitError("429")]
-            )
-            wrapped = ReliableProvider(
-                provider,
-                policy=RetryPolicy(
-                    max_attempts=tries,
-                    initial_delay_seconds=0,
-                    jitter=False,
-                ),
-            )
-            begin = perf_counter()
-            try:
-                reply = wrapped.generate(LLMRequest("mock-model", (Message("user", value),)))
-                status, output = "completed", reply.text
-            except Exception as error:
-                from applied_ai.core.exceptions import LLMError
-
-                if not isinstance(error, LLMError):
-                    raise
-                status, output = "error", error.category
-            outcomes.append(
-                {
-                    "implementation": strategy,
-                    "status": status,
-                    "output": output,
-                    "attempts": provider.call_count,
-                    "latency_ms": round((perf_counter() - begin) * 1000, 3),
-                    "cost_usd": None,
-                }
-            )
-        return {
-            "comparison": comparison_id,
-            "input": value,
-            "results": outcomes,
-            "scope": "synthetic fixed 429; wall time is not provider latency",
-        }
-    if comparison_id == "prompt_construction":
-        prompt = PromptTemplate("Explain {topic} for a beginner.").render({"topic": value.strip()})
-        results = [
-            {
-                "implementation": "direct",
-                "status": "completed",
-                "output": value.strip(),
-                "attempts": 0,
-                "latency_ms": None,
-                "cost_usd": None,
-            },
-            {
-                "implementation": "template",
-                "status": "completed",
-                "output": prompt,
-                "attempts": 0,
-                "latency_ms": None,
-                "cost_usd": None,
-            },
-        ]
-        return {
-            "comparison": comparison_id,
-            "input": value,
-            "results": results,
-            "scope": "Prompt construction only; neither branch calls a model",
-        }
-    raise ValueError("Unknown comparison")

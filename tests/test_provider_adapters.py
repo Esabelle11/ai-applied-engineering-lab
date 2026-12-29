@@ -219,3 +219,22 @@ def test_credentials_missing_is_safe(tmp_path: Path) -> None:
         factory = ProviderFactory(env={"AI_LAB_PROVIDER": kind}, dotenv=tmp_path / "absent")
         with pytest.raises(ConfigurationError):
             factory.create(allow_live=True)
+
+
+@pytest.mark.parametrize("header", ["inf", "-inf", "nan"])
+def test_nonfinite_retry_after_is_normalized(header: str) -> None:
+    def respond(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(429, headers={"Retry-After": header})
+
+    with make_client(respond) as http, pytest.raises(RateLimitError) as exc:
+        OpenRouterProvider(api_key="fake", client=http).generate(REQ)
+    assert exc.value.retry_after_seconds is None
+
+
+def test_unsupported_reasoning_effort_is_not_silently_ignored() -> None:
+    req = LLMRequest("m", (Message("user", "hello"),), reasoning_effort="high")
+    with (
+        make_client(lambda _: pytest.fail("unexpected network call")) as http,
+        pytest.raises(CapabilityNotSupportedError),
+    ):
+        OpenRouterProvider(api_key="fake", client=http).generate(req)

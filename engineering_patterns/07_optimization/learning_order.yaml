@@ -1,0 +1,12 @@
+# Suggested learning order for the Pattern Library. Entries are pattern IDs.
+patterns:
+  - optimization.latency_optimization
+  - optimization.concurrency_control
+  - optimization.request_batching
+  - optimization.response_caching
+  - optimization.semantic_caching
+  - optimization.token_optimization
+  - optimization.context_compression
+  - optimization.prompt_compression
+  - optimization.cost_aware_routing
+  - optimization.quality_cost_tradeoffs

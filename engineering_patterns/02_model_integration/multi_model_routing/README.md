@@ -1,10 +1,23 @@
 # Task-based model routing
 
-## Problem and context
+## What it does
 Illustrate a reusable model integration engineering capability without paid API calls. The example uses deterministic offline data and the shared `applied_ai` SDK.
 
-## Mechanism and implementation
+## How it works
 Explicit routes assign a provider and its model ID to each task. The common request is copied with the selected model; no inference capability is invented. Unknown tasks fail closed.
+
+## How to interpret the example
+
+The task name selects either the fast mock target or the precise mock target. The labels are configured choices, not measurements of model speed or quality.
+
+## Observed offline example
+
+With the example’s fixed inputs, the offline run produces the following output:
+
+```text
+summarize: mock-fast -> Fast summary
+analyze: mock-precise -> Detailed analysis
+```
 
 ## Run offline
 
@@ -12,7 +25,7 @@ Explicit routes assign a provider and its model ID to each task. The common requ
 uv run --locked python engineering_patterns/02_model_integration/multi_model_routing/run.py
 ```
 
-## Alternatives and tradeoffs
+## Tradeoffs and limitations
 Route choice is caller-defined, not an automatic quality or cost optimizer. Providers can have differing capabilities. The router rejects unsupported structured output instead of silently falling back.
 
 ## Failure modes

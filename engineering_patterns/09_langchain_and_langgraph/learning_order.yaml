@@ -1,0 +1,9 @@
+# Suggested learning order for the Pattern Library. Entries are pattern IDs.
+patterns:
+  - langchain.simple_tool_assistant
+  - langchain.provider_neutral_rag
+  - langchain.controlled_tool_loop
+  - langgraph.specialist_routing
+  - langgraph.human_approval_gate
+  - langgraph.recovery_loop
+  - langgraph.long_running_case

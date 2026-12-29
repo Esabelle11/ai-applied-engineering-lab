@@ -1,5 +1,7 @@
 # Jev typed decisions
 
+## What it does
+
 This pattern uses TypeSafe's Jev System One API for a bounded civic-intake
 decision. It takes one message as `state`, asks multiple independent typed
 questions together, and lets ordinary application code decide whether a report
@@ -18,10 +20,33 @@ message
             └─ NOT_A_REPORT | NEEDS_HUMAN_REVIEW | NEEDS_LOCATION | READY_FOR_REVIEW
 ```
 
+## How to interpret the example
+
+The default replay normalizes a captured typed decision into an internal review outcome. Live SDK and HTTP modes require explicit configuration and may send the supplied message externally.
+
+## Observed offline example
+
+With the example’s fixed inputs, the offline run produces the following output:
+
+```text
+{
+  "category": "STREETLIGHT",
+  "category_confidence": 0.96,
+  "intent": "REPORT",
+  "location_present_probability": 0.93,
+  "model": "jev-latest",
+  "outcome": "READY_FOR_REVIEW",
+  "review_destination": "public-works/street-lighting",
+  "urgency_score": 1.0
+}
+```
+
 ## Run offline
 
 The default reads a captured System One response; no key or network call is
 made.
+
+## Run locally
 
 ```bash
 uv run --offline --locked python engineering_patterns/02_model_integration/jev_typed_decisions/run.py
@@ -32,12 +57,18 @@ uv run --offline --locked python engineering_patterns/02_model_integration/jev_t
 Set a TypeSafe API key in the shell; never commit it to `.env.example` or this
 repository.
 
+## Run locally
+
 ```bash
 export TYPESAFE_API_KEY="..."
 ```
 
+## Example and notes
+
 Two real integration paths are included because they use different calling
 surfaces but normalize to the same `JevDecision` result:
+
+## Run locally
 
 ```bash
 # Official TypeSafe Python SDK; install the optional dependency first.
@@ -49,6 +80,8 @@ uv run --extra jev python engineering_patterns/02_model_integration/jev_typed_de
 uv run python engineering_patterns/02_model_integration/jev_typed_decisions/run.py \
   --live-http --message "Bins on Maple Street have not been collected."
 ```
+
+## Example and notes
 
 `TYPESAFE_DEFAULT_MODEL` selects the model alias for either mode; it defaults to
 `jev-latest`. `TYPESAFE_BASE_URL` can point the direct HTTP mode at a compatible

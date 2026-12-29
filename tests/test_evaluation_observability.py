@@ -37,3 +37,9 @@ def test_costs_and_traces_are_explicit() -> None:
     trace = TraceLog()
     trace.add("request", model="mock")
     assert trace.snapshot()[0].attributes == {"model": "mock"}
+
+
+def test_cost_is_unknown_when_token_counts_are_missing() -> None:
+    assert estimate_cost(TokenUsage(), input_per_token=0.01, output_per_token=0.02) is None
+    with pytest.raises(ValueError, match="finite"):
+        estimate_cost(TokenUsage(), input_per_token=float("nan"), output_per_token=0)

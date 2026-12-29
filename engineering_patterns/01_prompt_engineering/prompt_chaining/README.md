@@ -1,10 +1,22 @@
 # Sequential prompt chaining
 
-## Problem and context
+## What it does
 Illustrate a reusable prompt engineering engineering capability without paid API calls. The example uses deterministic offline data and the shared `applied_ai` SDK.
 
-## Mechanism and implementation
+## How it works
 A series of named prompts passes the previous response to the next template. A strict variable template avoids unrestricted Python format expressions.
+
+## How to interpret the example
+
+A mock response to the summary prompt becomes input to the shortening prompt. The final line is a scripted fixture, not a measured improvement in quality.
+
+## Observed offline example
+
+With the example’s fixed inputs, the offline run produces the following output:
+
+```text
+RAG uses context
+```
 
 ## Run offline
 
@@ -12,7 +24,7 @@ A series of named prompts passes the previous response to the next template. A s
 uv run --locked python engineering_patterns/01_prompt_engineering/prompt_chaining/run.py
 ```
 
-## Alternatives and tradeoffs
+## Tradeoffs and limitations
 Model errors propagate; there are no hidden retries. Earlier hallucinations can contaminate later steps. User-provided variables are not automatically protected against prompt injection.
 
 ## Failure modes
