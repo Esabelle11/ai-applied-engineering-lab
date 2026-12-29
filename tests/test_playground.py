@@ -427,7 +427,8 @@ def test_sdk_source_catalog_covers_python_files_and_matches_disk() -> None:
     modules = discover_sdk_modules()
     files = {item["path"]: item for module in modules for item in module["files"]}
     assert set(files) == {path.relative_to(root).as_posix() for path in root.rglob("*.py")}
-    assert all(item["source"] == (root / path).read_text() for path, item in files.items())
+    for path, item in files.items():
+        assert item["source"] == (root / path).read_text(encoding="utf-8"), path
     assert any(member["name"] == "LLMRequest" for member in files["core/requests.py"]["members"])
     with client() as http:
         assert http.get("/api/catalog").json()["sdk_modules"] == modules
