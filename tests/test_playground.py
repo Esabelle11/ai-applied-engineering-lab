@@ -512,3 +512,25 @@ def test_sdk_download_excludes_symlinks_and_non_source_files(
     monkeypatch.setattr(service, "ROOT", tmp_path)
     with zipfile.ZipFile(io.BytesIO(service.build_sdk_zip())) as archive:
         assert not any("linked.py" in name or "credentials" in name for name in archive.namelist())
+
+
+def test_deployment_frontend_staging_keeps_expected_paths(tmp_path: Path) -> None:
+    from scripts.build_playground_frontend import FRONTEND, build
+
+    output = tmp_path / "site"
+    build(output)
+    for relative, original in (
+        ("index.html", "index.html"),
+        ("static/app.js", "app.js"),
+        ("static/styles.css", "styles.css"),
+    ):
+        assert (output / relative).read_bytes() == (FRONTEND / original).read_bytes()
+    assert {
+        path.relative_to(output).as_posix() for path in output.rglob("*") if path.is_file()
+    } == {
+        "index.html",
+        "static/app.js",
+        "static/styles.css",
+    }
+    with pytest.raises(ValueError):
+        build(FRONTEND)

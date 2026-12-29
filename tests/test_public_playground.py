@@ -48,7 +48,11 @@ def dsn() -> Iterator[str]:
 
 
 def create_client(
-    dsn: str, *, limits: PublicLimits | None = None, worker: Any = None
+    dsn: str,
+    *,
+    limits: PublicLimits | None = None,
+    worker: Any = None,
+    periodic_cleanup: bool = True,
 ) -> TestClient:
     # CI's isolated PostgreSQL service may use plaintext loopback TCP. Production
     # connection validation is tested separately; inject only the test store.
@@ -56,9 +60,11 @@ def create_client(
     config = PublicConfig("host=/tmp dbname=unused", ORIGIN, limits)
     store = PublicStore(dsn, limits)
     if worker is not None:
-        app = create_public_app(config, store=store, worker=worker)
+        app = create_public_app(
+            config, store=store, worker=worker, periodic_cleanup=periodic_cleanup
+        )
     else:
-        app = create_public_app(config, store=store)
+        app = create_public_app(config, store=store, periodic_cleanup=periodic_cleanup)
     return TestClient(app, base_url=ORIGIN)
 
 
@@ -93,8 +99,9 @@ def test_worker_disconnected_pipe_does_not_raise() -> None:
     _send_worker_result(ClosedPipe(), 502, {"message": "safe"})
 
 
-def test_public_session_origin_and_safe_demos(dsn: str) -> None:
-    with create_client(dsn) as client:
+@pytest.mark.parametrize("periodic_cleanup", [True, False])
+def test_public_session_origin_and_safe_demos(dsn: str, periodic_cleanup: bool) -> None:
+    with create_client(dsn, periodic_cleanup=periodic_cleanup) as client:
         rejected = client.post("/api/session", json={})
         assert rejected.status_code == 403
         assert rejected.headers["cache-control"] == "no-store"
@@ -377,3 +384,52 @@ def test_expired_session_stops_worker_and_discards_late_result(dsn: str) -> None
             assert "must not be delivered" not in responses[0].text
         finally:
             thread.join(6)
+
+
+def test_vercel_preview_uses_verified_tls_and_deployment_origin(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from psycopg.conninfo import conninfo_to_dict
+
+    from apps.playground.backend import vercel_entrypoint
+
+    ca = "-----BEGIN CERTIFICATE-----\nTEST-CERTIFICATE\n-----END CERTIFICATE-----"
+    monkeypatch.setenv("PLAYGROUND_DATABASE_URL", "host=db.example dbname=test sslmode=verify-full")
+    monkeypatch.setenv("PLAYGROUND_DATABASE_CA_PEM", ca)
+    monkeypatch.setenv("VERCEL_ENV", "preview")
+    monkeypatch.setenv("VERCEL_URL", "preview.example.vercel.app")
+    monkeypatch.delenv("PLAYGROUND_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.setattr(vercel_entrypoint.tempfile, "tempdir", str(tmp_path))
+    captured: dict[str, object] = {}
+
+    def create(config, *, periodic_cleanup):
+        captured["config"] = config
+        captured["periodic_cleanup"] = periodic_cleanup
+        return "app"
+
+    monkeypatch.setattr(vercel_entrypoint, "create_public_app", create)
+    assert vercel_entrypoint.create_vercel_app() == "app"
+    config = captured["config"]
+    assert config.origin == "https://preview.example.vercel.app"
+    assert captured["periodic_cleanup"] is False
+    params = conninfo_to_dict(config.database_url)
+    assert params["sslmode"] == "verify-full"
+    assert Path(params["sslrootcert"]).read_text(encoding="ascii").strip() == ca
+
+
+def test_vercel_configuration_fails_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from apps.playground.backend import vercel_entrypoint
+
+    monkeypatch.delenv("PLAYGROUND_DATABASE_URL", raising=False)
+    monkeypatch.delenv("PLAYGROUND_PUBLIC_ORIGIN", raising=False)
+    monkeypatch.delenv("PLAYGROUND_DATABASE_CA_PEM", raising=False)
+    monkeypatch.delenv("VERCEL_URL", raising=False)
+    with pytest.raises(RuntimeError, match="must be configured"):
+        vercel_entrypoint.create_vercel_app()
+    monkeypatch.setenv("PLAYGROUND_DATABASE_URL", "host=db.example dbname=test sslmode=require")
+    monkeypatch.setenv("PLAYGROUND_PUBLIC_ORIGIN", "https://preview.example")
+    monkeypatch.setenv(
+        "PLAYGROUND_DATABASE_CA_PEM", "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----"
+    )
+    with pytest.raises(RuntimeError, match="configuration or database connection failed"):
+        vercel_entrypoint.create_vercel_app()

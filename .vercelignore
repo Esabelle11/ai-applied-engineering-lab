@@ -1,0 +1,18 @@
+# Never upload local credentials or development environments.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+.git
+.venv
+node_modules
+__pycache__
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.vercel
+build
+dist
+tests

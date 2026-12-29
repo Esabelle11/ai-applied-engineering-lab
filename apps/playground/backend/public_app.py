@@ -137,7 +137,11 @@ def _worker(
 
 
 def create_public_app(
-    config: PublicConfig, *, store: PublicStore | None = None, worker: Any = _worker
+    config: PublicConfig,
+    *,
+    store: PublicStore | None = None,
+    worker: Any = _worker,
+    periodic_cleanup: bool = True,
 ) -> FastAPI:
     if not hasattr(signal, "SIGALRM"):
         raise RuntimeError("Public mode requires POSIX worker deadlines")
@@ -151,13 +155,14 @@ def create_public_app(
                 with contextlib.suppress(psycopg.Error):
                     await asyncio.to_thread(store.cleanup)
 
-        task = asyncio.create_task(clean_expired())
+        task = asyncio.create_task(clean_expired()) if periodic_cleanup else None
         try:
             yield
         finally:
-            task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await task
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
 
     app = FastAPI(
         title="Applied AI public playground",
