@@ -17,16 +17,30 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from applied_ai.core.exceptions import LLMError
+from applied_ai.core.exceptions import ConfigurationError, LLMError
 
+from .civic_live import CivicInput, chat
+from .debate_live import DebateInput, generate_debate
+from .math_live import MathInput, solve
+from .prompt_live import PromptInput, review
 from .service import (
     EXAMPLES,
     build_sdk_zip,
+    case_media_path,
+    civic_chat_examples,
+    discover_case_runtime_sources,
+    discover_case_study_overviews,
+    discover_case_study_sources,
+    discover_math_practice,
     discover_patterns,
     discover_sdk_modules,
     execute,
     fetch_free_models,
+    math_sample_result,
+    prompt_sample_result,
+    whybuddy_sample_result,
 )
+from .whybuddy_live import LessonInput, create
 
 FRONTEND = Path(__file__).resolve().parents[1] / "frontend"
 
@@ -51,7 +65,7 @@ class PlaygroundConfig:
 
 class RunInput(BaseModel):
     example_id: str = Field(min_length=1, max_length=100)
-    value: str = Field(min_length=1, max_length=500)
+    value: str = Field(min_length=1, max_length=3000)
     live: bool = False
     model: str | None = Field(default=None, max_length=200)
 
@@ -105,7 +119,7 @@ def create_app(config: PlaygroundConfig | None = None) -> FastAPI:
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; script-src 'self'; style-src 'self'; "
-            "connect-src 'self'; img-src 'self' data:; font-src 'self'; "
+            "connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; "
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
         )
         return response
@@ -174,6 +188,28 @@ def create_app(config: PlaygroundConfig | None = None) -> FastAPI:
             "examples": [e.__dict__ for e in EXAMPLES],
         }
 
+    @app.get("/api/case-studies/overviews")
+    def case_study_overviews(_auth: None = Depends(require_auth)) -> dict[str, Any]:
+        return {"overviews": discover_case_study_overviews()}
+
+    @app.get("/api/case-studies/sources")
+    def case_study_sources(_auth: None = Depends(require_auth)) -> dict[str, Any]:
+        return {
+            "case_studies": discover_case_study_sources(),
+            "runtime": discover_case_runtime_sources(),
+        }
+
+    @app.get("/api/case-studies/math-problems")
+    def case_math_problems(_auth: None = Depends(require_auth)) -> dict[str, Any]:
+        return {"problems": discover_math_practice()}
+
+    @app.get("/api/case-studies/media/{media_id}")
+    def case_media(media_id: str, _auth: None = Depends(require_auth)) -> FileResponse:
+        try:
+            return FileResponse(case_media_path(media_id))
+        except LookupError:
+            raise HTTPException(404, detail="Case-study media not found") from None
+
     @app.get("/api/free-models")
     def free_models(_auth: None = Depends(require_auth)) -> dict[str, Any]:
         if not config.enable_live:
@@ -184,6 +220,133 @@ def create_app(config: PlaygroundConfig | None = None) -> FastAPI:
             return {"models": fetch_free_models()}
         except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
             raise HTTPException(502, detail="OpenRouter model catalog unavailable") from exc
+
+    @app.get("/api/case-studies/civic-examples")
+    def civic_examples(_auth: None = Depends(require_auth)) -> dict[str, Any]:
+        return civic_chat_examples()
+
+    @app.post("/api/case-studies/whybuddy-lesson")
+    def whybuddy_lesson(
+        payload: LessonInput, request: Request, _auth: None = Depends(require_auth)
+    ) -> dict[str, Any]:
+        if not config.enable_live:
+            raise HTTPException(403, detail="Live providers disabled; restart with explicit opt-in")
+        key = request.headers.get("x-openrouter-key", "")
+        if not key.strip() or len(key) > 512:
+            raise HTTPException(400, detail="An OpenRouter API key is required")
+        quota.acquire(1)
+        try:
+            return {"result": create(payload, api_key=key), "quota": quota.status()}
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        except LLMError as exc:
+            raise HTTPException(
+                502, detail={"category": exc.category, "message": "Provider operation failed"}
+            ) from exc
+        finally:
+            quota.release()
+
+    @app.get("/api/case-studies/whybuddy-sample")
+    def whybuddy_sample(_auth: None = Depends(require_auth)) -> dict[str, Any]:
+        return whybuddy_sample_result()
+
+    @app.get("/api/case-studies/prompt-sample")
+    def prompt_sample(_auth: None = Depends(require_auth)) -> dict[str, Any]:
+        return prompt_sample_result()
+
+    @app.post("/api/case-studies/prompt-review")
+    def prompt_review(
+        payload: PromptInput, request: Request, _auth: None = Depends(require_auth)
+    ) -> dict[str, Any]:
+        if not config.enable_live:
+            raise HTTPException(403, detail="Live providers disabled; restart with explicit opt-in")
+        key = request.headers.get("x-openrouter-key", "")
+        if not key.strip() or len(key) > 512:
+            raise HTTPException(400, detail="An OpenRouter API key is required")
+        quota.acquire(1)
+        try:
+            return {"result": review(payload, api_key=key), "quota": quota.status()}
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        except LLMError as exc:
+            raise HTTPException(
+                502, detail={"category": exc.category, "message": "Provider operation failed"}
+            ) from exc
+        finally:
+            quota.release()
+
+    @app.get("/api/case-studies/math-sample")
+    def math_sample(_auth: None = Depends(require_auth)) -> dict[str, Any]:
+        return math_sample_result()
+
+    @app.post("/api/case-studies/math-run")
+    def math_run(
+        payload: MathInput, request: Request, _auth: None = Depends(require_auth)
+    ) -> dict[str, Any]:
+        if not config.enable_live:
+            raise HTTPException(403, detail="Live providers disabled; restart with explicit opt-in")
+        key = request.headers.get("x-openrouter-key", "")
+        if not key.strip() or len(key) > 512:
+            raise HTTPException(400, detail="An OpenRouter API key is required")
+        quota.acquire(4)
+        try:
+            return {"result": solve(payload, api_key=key), "quota": quota.status()}
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        except LLMError as exc:
+            raise HTTPException(
+                502, detail={"category": exc.category, "message": "Provider operation failed"}
+            ) from exc
+        finally:
+            quota.release()
+
+    @app.post("/api/case-studies/civic-chat")
+    def civic_chat(
+        payload: CivicInput, request: Request, _auth: None = Depends(require_auth)
+    ) -> dict[str, Any]:
+        if not config.enable_live:
+            raise HTTPException(403, detail="Live providers disabled; restart with explicit opt-in")
+        key = request.headers.get("x-civic-key", "")
+        if not key.strip() or len(key) > 512:
+            raise HTTPException(400, detail="A provider API key is required")
+        quota.acquire(2)
+        try:
+            return {"result": chat(payload, api_key=key), "quota": quota.status()}
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        except LLMError as exc:
+            raise HTTPException(
+                502, detail={"category": exc.category, "message": "Provider operation failed"}
+            ) from exc
+        finally:
+            quota.release()
+
+    @app.post("/api/case-studies/debate")
+    def live_debate(
+        payload: DebateInput, request: Request, _auth: None = Depends(require_auth)
+    ) -> dict[str, Any]:
+        if not config.enable_live:
+            raise HTTPException(403, detail="Live providers disabled; restart with explicit opt-in")
+        model_key = request.headers.get("x-openrouter-key", "")
+        tts_key = request.headers.get("x-tts-key", "")
+        if any(not key.strip() or len(key) > 512 for key in (model_key, tts_key)):
+            raise HTTPException(400, detail="Both OpenRouter and TTS.ai API keys are required")
+        quota.acquire(14)
+        try:
+            return {
+                "result": generate_debate(payload, openrouter_key=model_key, tts_key=tts_key),
+                "quota": quota.status(),
+            }
+        except ValueError as exc:
+            raise HTTPException(400, detail=str(exc)) from exc
+        except ConfigurationError as exc:
+            raise HTTPException(503, detail=str(exc)) from exc
+        except LLMError as exc:
+            raise HTTPException(
+                502, detail={"category": exc.category, "message": "Provider operation failed"}
+            ) from exc
+        finally:
+            quota.release()
 
     @app.post("/api/run")
     def run(

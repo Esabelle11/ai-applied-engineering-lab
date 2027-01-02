@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from unittest.mock import patch
 
@@ -17,6 +18,95 @@ from apps.playground.backend.service import (
     execute,
     lesson_overview,
 )
+
+
+def test_case_study_source_catalog_contains_real_python_files() -> None:
+    from apps.playground.backend.service import ROOT
+
+    with TestClient(create_app(PlaygroundConfig())) as client:
+        response = client.get("/api/case-studies/sources")
+    assert response.status_code == 200
+    studies = response.json()["case_studies"]
+    runtime = response.json()["runtime"]
+    assert set(studies) == {
+        "autonomous_debate",
+        "citizen_assist",
+        "loop_tool_agent",
+        "prompt_forge",
+        "whybuddy",
+    }
+    for directory, files in studies.items():
+        assert files
+        for source in files:
+            assert source["source"] == (
+                ROOT / "case_studies" / directory / source["name"]
+            ).read_text(encoding="utf-8")
+    assert set(runtime) == {
+        "workflow",
+        "prompt_review",
+        "prompt_agents",
+        "calculator",
+        "debate",
+        "math_agent",
+        "civic_offline",
+    }
+    assert runtime["workflow"]["source"].startswith('if example_id == "case_workflow_step"')
+    assert runtime["calculator"]["source"].startswith("def calculate(")
+    assert runtime["prompt_review"]["source"].startswith("def review_prompt_offline(")
+
+
+def test_case_media_is_limited_to_known_fixtures() -> None:
+    with TestClient(create_app(PlaygroundConfig())) as http:
+        image = http.get("/api/case-studies/media/whybuddy-slide-0")
+        video = http.get("/api/case-studies/media/whybuddy-video")
+        unknown = http.get("/api/case-studies/media/not-a-fixture")
+    assert image.status_code == 200
+    assert image.headers["content-type"].startswith("image/png")
+    assert video.status_code == 200
+    assert video.headers["content-type"].startswith("video/mp4")
+    assert unknown.status_code == 404
+
+
+def test_case_calculator_runs_through_playground_api() -> None:
+    with TestClient(create_app(PlaygroundConfig())) as http:
+        response = http.post(
+            "/api/run",
+            headers={"Origin": "http://testserver"},
+            json={"example_id": "case_math_calculator", "value": "17 * 23 + 9"},
+        )
+    assert response.status_code == 200
+    result = response.json()["result"]
+    assert result["output"] == "400"
+    assert len(result["trace"]) == 2
+
+
+def test_dataset_practice_lists_questions_and_checks_answer() -> None:
+    from case_studies.loop_tool_agent.data import load_questions
+
+    question = load_questions()[0]
+    with TestClient(create_app(PlaygroundConfig())) as http:
+        listing = http.get("/api/case-studies/math-problems")
+        result = http.post(
+            "/api/run",
+            headers={"Origin": "http://testserver"},
+            json={
+                "example_id": "case_math_calculator",
+                "value": json.dumps(
+                    {"dataset_id": question.index, "expression": question.expected}
+                ),
+            },
+        )
+    assert listing.status_code == 200
+    problems = listing.json()["problems"]
+    assert len(problems) == 50
+    assert problems[0] == {"id": question.index, "question": question.problem}
+    assert result.status_code == 200
+    assert result.json()["result"]["validation"] == {
+        "status": "passed",
+        "check": "dataset_answer",
+        "problem_id": question.index,
+    }
+
 
 AUTH_TOKEN = "playground-testing-token-that-is-long"
 ORIGIN = {"origin": "http://testserver"}

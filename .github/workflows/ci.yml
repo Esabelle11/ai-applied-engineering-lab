@@ -105,7 +105,7 @@ jobs:
         run: uv run --locked python -m scripts.check_sdk_zip
 
   public-postgres:
-    name: Public playground / PostgreSQL
+    name: SDK workflow persistence / PostgreSQL
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -135,5 +135,5 @@ jobs:
         run: uv python install 3.12
       - name: Install locked dependencies
         run: uv sync --locked --group dev --extra providers --extra playground --extra postgres
-      - name: Test public sessions and workflow persistence
-        run: uv run --offline --locked pytest -q tests/test_public_playground.py tests/test_durable_workflows.py
+      - name: Test optional SDK PostgreSQL workflow persistence
+        run: uv run --offline --locked pytest -q tests/test_durable_workflows.py

@@ -1,8 +1,8 @@
-"""Shared public-playground session, quota and cancellation state.
+"""Best-effort, instance-local public playground limits and cancellation.
 
-Only token digests and accounting metadata are stored. Prompts, credentials and
-results remain outside the database. PostgreSQL serializes admissions through a
-single guard row so limits hold across app instances.
+Session credentials are signed so they work across independent instances. Job
+and quota state is deliberately local: it cannot enforce deployment-wide limits
+or guarantee that a cancellation reaches the instance running a job.
 """
 
 from __future__ import annotations
@@ -10,10 +10,13 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
+import threading
+import time
+from collections import deque
 from dataclasses import dataclass, field
 from typing import Any
 
-import psycopg
+from .stateless_session import InvalidSession, StatelessSessions
 
 
 class SessionInvalid(Exception):
@@ -44,273 +47,224 @@ class PublicLimits:
             raise ValueError("Public limits must be positive and bounded")
 
 
-@dataclass(frozen=True)
+@dataclass
 class PublicStore:
-    dsn: str = field(repr=False)
+    signing_key: bytes = field(repr=False)
     limits: PublicLimits = field(default_factory=PublicLimits)
+    _lock: Any = field(default_factory=threading.RLock, init=False, repr=False)
+    _sessions: dict[str, dict[str, Any]] = field(default_factory=dict, init=False, repr=False)
+    _jobs: dict[str, dict[str, Any]] = field(default_factory=dict, init=False, repr=False)
+    _creations: deque[float] = field(default_factory=deque, init=False, repr=False)
+    _requests: deque[tuple[float, str]] = field(default_factory=deque, init=False, repr=False)
+    _usage: deque[tuple[float, int]] = field(default_factory=deque, init=False, repr=False)
+    _tokens: StatelessSessions = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
-        if not self.dsn.strip():
-            raise ValueError("A PostgreSQL connection is required")
-        with self._connect() as conn:
-            # Serialize first-start DDL across simultaneous application instances.
-            conn.execute("SELECT pg_advisory_xact_lock(%s)", (411872651203,))
-            conn.execute("CREATE TABLE IF NOT EXISTS playground_guard (id INTEGER PRIMARY KEY)")
-            conn.execute("INSERT INTO playground_guard(id) VALUES (1) ON CONFLICT DO NOTHING")
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS playground_sessions ("
-                "digest TEXT PRIMARY KEY, expires DOUBLE PRECISION NOT NULL, "
-                "used INTEGER NOT NULL DEFAULT 0)"
-            )
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS playground_jobs ("
-                "id TEXT PRIMARY KEY, session_digest TEXT NOT NULL REFERENCES "
-                "playground_sessions(digest) ON DELETE CASCADE, "
-                "created DOUBLE PRECISION NOT NULL, deadline DOUBLE PRECISION NOT NULL, "
-                "units INTEGER NOT NULL, status TEXT NOT NULL)"
-            )
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS playground_session_events "
-                "(created DOUBLE PRECISION NOT NULL)"
-            )
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS playground_usage_events "
-                "(created DOUBLE PRECISION NOT NULL, units INTEGER NOT NULL)"
-            )
-            conn.execute(
-                "CREATE TABLE IF NOT EXISTS playground_request_events "
-                "(created DOUBLE PRECISION NOT NULL, session_digest TEXT NOT NULL)"
-            )
+        self._tokens = StatelessSessions(self.signing_key, self.limits.inactivity_seconds)
 
-    def _connect(self) -> Any:
-        return psycopg.connect(self.dsn, client_encoding="UTF8", connect_timeout=5)
+    def _id(self, token: str) -> str:
+        try:
+            return self._tokens.verify(token)
+        except InvalidSession:
+            raise SessionInvalid from None
 
     @staticmethod
     def _digest(token: str) -> str:
-        if not 20 <= len(token) <= 128 or not token.isascii():
-            raise SessionInvalid
-        return hashlib.sha256(token.encode("ascii")).hexdigest()
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
-    @staticmethod
-    def _lock(conn: Any) -> float:
-        conn.execute("UPDATE playground_guard SET id = id WHERE id = 1")
-        return float(conn.execute("SELECT EXTRACT(EPOCH FROM clock_timestamp())").fetchone()[0])
+    def _cleanup(self, now: float) -> None:
+        for events in (self._creations, self._requests, self._usage):
+            while (
+                events and (events[0] if isinstance(events[0], float) else events[0][0]) <= now - 60
+            ):
+                events.popleft()
+        for job, info in list(self._jobs.items()):
+            if info["deadline"] <= now:
+                del self._jobs[job]
+        for session_id, info in list(self._sessions.items()):
+            if info["expires"] <= now:
+                del self._sessions[session_id]
 
-    def _cleanup(self, conn: Any, now: float) -> None:
-        conn.execute(
-            "UPDATE playground_jobs SET status = 'cancelling' WHERE status = 'running' "
-            "AND session_digest IN (SELECT digest FROM playground_sessions WHERE expires <= %s)",
-            (now,),
-        )
-        conn.execute("DELETE FROM playground_session_events WHERE created <= %s", (now - 60,))
-        conn.execute("DELETE FROM playground_usage_events WHERE created <= %s", (now - 60,))
-        conn.execute("DELETE FROM playground_request_events WHERE created <= %s", (now - 60,))
-        conn.execute("DELETE FROM playground_jobs WHERE created <= %s", (now - 3600,))
-        conn.execute(
-            "DELETE FROM playground_jobs WHERE units = 0 AND status = 'cancelled' AND deadline <= %s",
-            (now,),
-        )
-        conn.execute(
-            "UPDATE playground_jobs SET status='expired' WHERE status IN ('running', 'cancelling') AND deadline <= %s",
-            (now,),
-        )
-        conn.execute(
-            "DELETE FROM playground_sessions s WHERE s.expires <= %s AND NOT EXISTS "
-            "(SELECT 1 FROM playground_jobs j WHERE j.session_digest=s.digest "
-            "AND j.status IN ('running', 'cancelling'))",
-            (now,),
+    def _session(self, session_id: str, now: float) -> dict[str, Any]:
+        # A valid signed token can arrive at an instance that has not seen it.
+        return self._sessions.setdefault(
+            session_id, {"used": 0, "expires": now + self.limits.inactivity_seconds, "ended": False}
         )
 
     def create_session(self) -> str:
-        token = secrets.token_urlsafe(32)
-        with self._connect() as conn:
-            now = self._lock(conn)
-            self._cleanup(conn, now)
-            count = conn.execute("SELECT count(*) FROM playground_session_events").fetchone()[0]
-            if count >= self.limits.session_creation_per_minute:
+        with self._lock:
+            now = time.time()
+            self._cleanup(now)
+            if len(self._creations) >= self.limits.session_creation_per_minute:
                 raise LimitReached
-            conn.execute("INSERT INTO playground_session_events VALUES (%s)", (now,))
-            conn.execute(
-                "INSERT INTO playground_sessions(digest, expires) VALUES (%s, %s)",
-                (self._digest(token), now + self.limits.inactivity_seconds),
-            )
-        return token
+            self._creations.append(now)
+            token = self._tokens.issue()
+            self._session(self._id(token), now)
+            return token
+
+    def session_id(self, token: str) -> str:
+        return self._id(token)
+
+    def refresh_session(self, session_id: str) -> str:
+        return self._tokens.issue(session_id=session_id)
 
     def authorize(self, token: str, *, touch: bool = False, count: bool = True) -> dict[str, int]:
-        digest = self._digest(token)
-        with self._connect() as conn:
-            now = self._lock(conn)
-            if touch:
-                row = conn.execute(
-                    "UPDATE playground_sessions SET expires = %s "
-                    "WHERE digest = %s AND expires > %s RETURNING used",
-                    (now + self.limits.inactivity_seconds, digest, now),
-                ).fetchone()
-            else:
-                row = conn.execute(
-                    "SELECT used FROM playground_sessions WHERE digest = %s AND expires > %s",
-                    (digest, now),
-                ).fetchone()
-            if row is None:
+        session_id = self._id(token)
+        with self._lock:
+            now = time.time()
+            self._cleanup(now)
+            info = self._session(session_id, now)
+            if info["ended"]:
                 raise SessionInvalid
+            if touch:
+                info["expires"] = now + self.limits.inactivity_seconds
             if count:
-                conn.execute(
-                    "DELETE FROM playground_request_events WHERE created <= %s", (now - 60,)
-                )
-                counts = conn.execute(
-                    "SELECT count(*), count(*) FILTER (WHERE session_digest = %s) "
-                    "FROM playground_request_events",
-                    (digest,),
-                ).fetchone()
+                own = sum(1 for _, identifier in self._requests if identifier == session_id)
                 if (
-                    counts[0] >= self.limits.global_requests_per_minute
-                    or counts[1] >= self.limits.requests_per_session_per_minute
+                    len(self._requests) >= self.limits.global_requests_per_minute
+                    or own >= self.limits.requests_per_session_per_minute
                 ):
                     raise LimitReached
-                conn.execute("INSERT INTO playground_request_events VALUES (%s, %s)", (now, digest))
+                self._requests.append((now, session_id))
             return {
-                "used": row[0],
+                "used": info["used"],
                 "limit": self.limits.session_units,
-                "remaining": max(0, self.limits.session_units - row[0]),
+                "remaining": max(0, self.limits.session_units - info["used"]),
+            }
+
+    def quota_for_job(self, token: str, job: str) -> dict[str, int]:
+        """Read a completed job's local accounting without revalidating an old token."""
+        with self._lock:
+            entry = self._owned_job(token, job)
+            info = self._sessions.get(entry["session"]) if entry else None
+            if not info or info["ended"]:
+                raise SessionInvalid
+            return {
+                "used": info["used"],
+                "limit": self.limits.session_units,
+                "remaining": max(0, self.limits.session_units - info["used"]),
             }
 
     def end_session(self, token: str) -> None:
-        digest = self._digest(token)
-        with self._connect() as conn:
-            self._lock(conn)
-            conn.execute("UPDATE playground_sessions SET expires = 0 WHERE digest = %s", (digest,))
-            conn.execute(
-                "UPDATE playground_jobs SET status = 'cancelling' "
-                "WHERE session_digest = %s AND status = 'running'",
-                (digest,),
-            )
+        session_id = self._id(token)
+        with self._lock:
+            self._session(session_id, time.time())["ended"] = True
+            for info in self._jobs.values():
+                if info["session"] == session_id:
+                    info["status"] = "cancelling"
 
-    def admit(self, token: str, units: int = 1, *, job_id: str | None = None) -> str:
-        if not 1 <= units <= 2:
+    def admit(
+        self,
+        token: str,
+        units: int = 1,
+        *,
+        job_id: str | None = None,
+        job_seconds: int | None = None,
+    ) -> str:
+        if not 1 <= units <= 14:
             raise ValueError("Invalid operation units")
-        digest = self._digest(token)
+        duration = self.limits.job_seconds if job_seconds is None else job_seconds
+        if not 1 <= duration <= 300:
+            raise ValueError("Invalid job duration")
+        session_id = self._id(token)
         job = job_id or secrets.token_urlsafe(24)
         if not re.fullmatch(r"[A-Za-z0-9_-]{20,64}", job):
             raise ValueError("Invalid job ID")
-        with self._connect() as conn:
-            now = self._lock(conn)
-            self._cleanup(conn, now)
-            row = conn.execute(
-                "SELECT used FROM playground_sessions WHERE digest = %s AND expires > %s",
-                (digest, now),
-            ).fetchone()
-            if row is None:
+        with self._lock:
+            now = time.time()
+            self._cleanup(now)
+            info = self._session(session_id, now)
+            if info["ended"]:
                 raise SessionInvalid
-            cancelled = conn.execute(
-                "SELECT 1 FROM playground_jobs WHERE id = %s AND session_digest = %s "
-                "AND status = 'cancelled' AND units = 0",
-                (job, digest),
-            ).fetchone()
-            if cancelled is not None:
-                raise JobCancelled
-            global_units = conn.execute(
-                "SELECT COALESCE(sum(units), 0) FROM playground_usage_events WHERE created > %s",
-                (now - 60,),
-            ).fetchone()[0]
-            active = conn.execute(
-                "SELECT count(*) FROM playground_jobs WHERE status IN ('running', 'cancelling') AND deadline > %s",
-                (now,),
-            ).fetchone()[0]
-            own_active = conn.execute(
-                "SELECT count(*) FROM playground_jobs WHERE session_digest = %s "
-                "AND status IN ('running', 'cancelling') AND deadline > %s",
-                (digest, now),
-            ).fetchone()[0]
+            if job in self._jobs:
+                if (
+                    self._jobs[job]["session"] == session_id
+                    and self._jobs[job]["status"] == "cancelled"
+                ):
+                    raise JobCancelled
+                raise LimitReached
+            running = [
+                entry
+                for entry in self._jobs.values()
+                if entry["status"] in {"running", "cancelling"}
+            ]
             if (
-                row[0] + units > self.limits.session_units
-                or global_units + units > self.limits.global_units_per_minute
-                or active >= self.limits.concurrency
-                or own_active
+                info["used"] + units > self.limits.session_units
+                or sum(item[1] for item in self._usage) + units
+                > self.limits.global_units_per_minute
+                or len(running) >= self.limits.concurrency
+                or any(item["session"] == session_id for item in running)
             ):
                 raise LimitReached
-            conn.execute(
-                "UPDATE playground_sessions SET used = used + %s, expires = %s WHERE digest = %s",
-                (units, now + self.limits.inactivity_seconds, digest),
-            )
-            conn.execute(
-                "INSERT INTO playground_jobs VALUES (%s, %s, %s, %s, %s, 'running')",
-                (job, digest, now, now + self.limits.job_seconds, units),
-            )
-            conn.execute("INSERT INTO playground_usage_events VALUES (%s, %s)", (now, units))
-        return job
+            info["used"] += units
+            info["expires"] = now + self.limits.inactivity_seconds
+            self._usage.append((now, units))
+            self._jobs[job] = {
+                "session": session_id,
+                "credential": self._digest(token),
+                "deadline": now + duration,
+                "status": "running",
+            }
+            return job
+
+    def _owned_job(self, token: str, job: str) -> dict[str, Any] | None:
+        info = self._jobs.get(job)
+        return info if info and info["credential"] == self._digest(token) else None
 
     def active(self, token: str, job: str) -> bool:
-        digest = self._digest(token)
-        with self._connect() as conn:
-            row = conn.execute(
-                "SELECT 1 FROM playground_jobs j JOIN playground_sessions s "
-                "ON s.digest = j.session_digest WHERE j.id = %s AND s.digest = %s "
-                "AND j.status = 'running' AND j.deadline > EXTRACT(EPOCH FROM clock_timestamp()) "
-                "AND s.expires > EXTRACT(EPOCH FROM clock_timestamp())",
-                (job, digest),
-            ).fetchone()
-        return row is not None
+        with self._lock:
+            info = self._owned_job(token, job)
+            session = self._sessions.get(info["session"]) if info else None
+            now = time.time()
+            return bool(
+                info
+                and info["status"] == "running"
+                and info["deadline"] > now
+                and session
+                and not session["ended"]
+                and session["expires"] > now
+            )
 
     def finish(self, token: str, job: str) -> bool:
-        digest = self._digest(token)
-        with self._connect() as conn:
-            now = self._lock(conn)
-            row = conn.execute(
-                "UPDATE playground_jobs SET status = 'finished' WHERE id = %s "
-                "AND session_digest = %s AND status = 'running' AND deadline > %s "
-                "AND EXISTS (SELECT 1 FROM playground_sessions WHERE digest = %s AND expires > %s) "
-                "RETURNING id",
-                (job, digest, now, digest, now),
-            ).fetchone()
-            return row is not None
+        with self._lock:
+            if not self.active(token, job):
+                return False
+            self._jobs[job]["status"] = "finished"
+            return True
 
     def cancel(self, token: str, job: str) -> None:
-        digest = self._digest(token)
-        with self._connect() as conn:
-            now = self._lock(conn)
-            changed = conn.execute(
-                "UPDATE playground_jobs SET status = 'cancelling' WHERE id = %s "
-                "AND session_digest = %s AND status = 'running'",
-                (job, digest),
-            )
-            if changed.rowcount == 0:
-                # Bound pending cancellations without silently losing a stop
-                # request. If the bound is reached, expire the session so no
-                # queued operation can subsequently be admitted.
-                pending = conn.execute(
-                    "SELECT count(*) FROM playground_jobs WHERE session_digest = %s "
-                    "AND units = 0 AND status = 'cancelled' AND deadline > %s",
-                    (digest, now),
-                ).fetchone()[0]
-                if pending >= 120:
-                    conn.execute(
-                        "UPDATE playground_sessions SET expires = 0 WHERE digest = %s", (digest,)
-                    )
-                    conn.execute(
-                        "UPDATE playground_jobs SET status = 'cancelling' "
-                        "WHERE session_digest = %s AND status = 'running'",
-                        (digest,),
-                    )
-                    return
-                conn.execute(
-                    "INSERT INTO playground_jobs (id, session_digest, created, deadline, units, status) "
-                    "SELECT %s, s.digest, %s, %s, 0, 'cancelled' FROM playground_sessions s "
-                    "WHERE s.digest = %s AND s.expires > %s "
-                    "ON CONFLICT DO NOTHING",
-                    (job, now, now + self.limits.job_seconds, digest, now),
+        session_id = self._id(token)
+        with self._lock:
+            now = time.time()
+            self._cleanup(now)
+            info = self._jobs.get(job)
+            if info and info["session"] == session_id:
+                info["status"] = "cancelling"
+            elif not info:
+                pending = sum(
+                    1
+                    for entry in self._jobs.values()
+                    if entry["session"] == session_id and entry["status"] == "cancelled"
                 )
+                if pending >= 120:
+                    self._session(session_id, now)["ended"] = True
+                    for entry in self._jobs.values():
+                        if entry["session"] == session_id and entry["status"] == "running":
+                            entry["status"] = "cancelling"
+                    return
+                self._jobs[job] = {
+                    "session": session_id,
+                    "credential": "",
+                    "deadline": now + self.limits.job_seconds,
+                    "status": "cancelled",
+                }
 
     def release(self, token: str, job: str) -> None:
-        """Release admission only after the worker has stopped."""
-        digest = self._digest(token)
-        with self._connect() as conn:
-            self._lock(conn)
-            conn.execute(
-                "UPDATE playground_jobs SET status = 'cancelled' WHERE id = %s "
-                "AND session_digest = %s AND status IN ('running', 'cancelling')",
-                (job, digest),
-            )
+        with self._lock:
+            info = self._owned_job(token, job)
+            if info:
+                del self._jobs[job]
 
     def cleanup(self) -> None:
-        with self._connect() as conn:
-            self._cleanup(conn, self._lock(conn))
+        with self._lock:
+            self._cleanup(time.time())

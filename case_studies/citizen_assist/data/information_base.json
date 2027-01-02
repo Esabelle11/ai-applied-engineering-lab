@@ -1,0 +1,8 @@
+{
+  "notice": "Fictional examples for the CitizenAssist demonstration; not official public-service information.",
+  "entries": [
+    {"id": "TRANSIT", "topic": "Public connectivity", "name": "Demo city transit", "search_summary": "Getting around by bus and train", "content": "The demo city has bus and train services. Check the transport operator's official channels for current routes, fares, and schedules."},
+    {"id": "DENGUE", "topic": "Health and safety", "name": "Mosquito prevention", "search_summary": "Reducing mosquito breeding around the home", "content": "Removing standing water from containers can help reduce places where mosquitoes breed. Consult local health authorities for current guidance and seek medical care if you are unwell."},
+    {"id": "PARKS", "topic": "Public spaces", "name": "Demo city parks", "search_summary": "Using community parks", "content": "The demo city has public parks and green spaces. Check with the relevant local authority for opening hours, accessibility, and park rules."}
+  ]
+}

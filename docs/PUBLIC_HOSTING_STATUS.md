@@ -1,36 +1,33 @@
-# Public playground: setup and verification
+# Public playground: database-free hosting
 
-Public mode provides anonymous, short-lived demo sessions backed by PostgreSQL. It is a deployment candidate, not an independently audited or already deployed service. Keep the default local mode for personal use.
+Public mode uses signed anonymous session tokens and does not need PostgreSQL or another shared state service. Patterns, case studies, and the SDK download are read from packaged project files. Provider keys and prompts are passed in requests, and the application does not persist them in a database.
 
-## What public mode does
+## Important behavior
 
-- A browser receives an opaque session token held in page memory. PostgreSQL stores only its digest and accounting metadata; session tokens, OpenRouter keys, prompts, and results are not intentionally persisted by the app. Sessions expire after 30 minutes without user activity.
-- Admission, request rates and active-job limits are coordinated in PostgreSQL across instances. Default limits are 80 units per session, 120 work units per minute globally, four active jobs globally, one active job per session, and a 25-second worker deadline. Session creation and ordinary session requests also have shared rate limits. These are global protections; an anonymous visitor can start a new session, so they are not a reliable per-person quota.
-- Approved operations run in separate short-lived processes. Cancellation, a disconnected client, a session end or expiry, and the job deadline stop the worker where possible and discard late results. An upstream provider may still complete and charge for a request it already received.
-- Prompt Forge, CitizenAssist, Autonomous Debate, and WhyBuddy expose fixed, text-only replays. The Loop Tool Agent has a static explanation of its sequence. They do not run arbitrary code, submit reports, call a model, or serve audio/video; the local Jupyter executor remains excluded. Results remain in browser memory and can be downloaded by the visitor; the server does not retain result files.
-- The model selector defaults to `openrouter/free` and can retrieve a current list of `:free` models with zero input/output token prices. No paid fallback or paid add-ons are configured for user-key requests. Provider availability and pricing can change; validate current provider terms.
+- A visitor's token is kept in page memory and renewed with successful authenticated requests. The page clears its state after 30 minutes of inactivity. An old signed token may remain valid until its own expiry, even after logout or an inactivity timeout, because there is no shared revocation list. Keep `PLAYGROUND_SESSION_SECRET` private and rotate it if compromised; rotation invalidates existing tokens.
+- Usage budgets, request counters, concurrency and job state live in the memory of one server instance. They are **not global limits**, may reset, and may differ between requests sent to different instances. The UI labels the budget as approximate.
+- Cancel immediately stops the browser from waiting and sends a best-effort cancellation request. A different instance may receive that request, and Vercel's Python runtime does not guarantee invocation cancellation on disconnect. A provider may continue or charge for an already submitted request. Job timeouts and process cleanup remain in place on the instance that runs the job.
+- Configure Vercel Firewall rate limiting before public use; its IP counters are regional and do not replace global concurrency, session accounting, or cancellation.
+- Live requests use a visitor-provided provider key. Debate uses both OpenRouter and TTS.ai; other cases use the configured provider. Limits and charges depend on the provider.
+
+## Case-study live requests
+
+- Autonomous Debate sends the supplied brief to OpenRouter for seven turns, then sends generated text to TTS.ai for audio. It reserves 14 instance-local units and allows up to 300 seconds; on Vercel the hosting deadline includes response time.
+- Civic Chatbot sends the current message and recent conversation to the visitor's selected provider, OpenRouter or Groq. Its agency routes and information are fictional, and it does not submit reports.
+- Loop Tool Agent sends a question to OpenRouter and uses a restricted arithmetic calculator, not a Python kernel. PromptForge performs a structured prompt review. WhyBuddy returns narration and visual scene prompts; its live playground flow does not produce media.
+- The original saved case-study media remains available. Live audio is held in memory and uses MP3-frame timing instead of requiring a system `ffprobe` binary.
 
 ## Running behind HTTPS
 
-Install the optional dependencies from the repository:
+Install `uv sync --locked --extra playground --extra providers`. Set `PLAYGROUND_SESSION_SECRET` to a securely generated random value shared by all instances in the same environment. Set `PLAYGROUND_PUBLIC_ORIGIN` to the exact HTTPS origin with no trailing slash. Keep the secret out of Git and logs.
 
 ```bash
-uv sync --locked --extra playground --extra postgres --extra providers
-```
-
-Configure `PLAYGROUND_DATABASE_URL` for a dedicated PostgreSQL database and `PLAYGROUND_PUBLIC_ORIGIN` as the exact public HTTPS origin, for example `https://demo.example.com` without a trailing slash. For TCP database connections, the app requires an explicit hostname and `sslmode=verify-full`; a trusted local Unix socket is also supported. Use appropriate PostgreSQL credentials, TLS roots, permissions, and network policies. Do not put secrets in source control or command-line history.
-
-```bash
-uv run --locked --extra playground --extra postgres --extra providers \
+uv run --locked --extra playground --extra providers \
   python -m apps.playground.backend --public --host 127.0.0.1 --port 8765
 ```
 
-Public mode intentionally binds only to loopback. Place a trusted HTTPS reverse proxy on the same host or network namespace in front of it. The proxy must preserve the configured Host and browser Origin; the app does not trust forwarded client-IP headers. Prevent untrusted users from directly reaching the backend socket. Apply edge rate and connection limits, body/header limits, TLS configuration, and resource limits for the service and its child processes. Configure the proxy and observability systems **not to log Authorization, X-OpenRouter-Key, request/response bodies, or database credentials**. Disable core dumps for the parent process as well as the children. Review provider data handling and publish a privacy notice before accepting real user data.
+Public mode binds to loopback behind a trusted HTTPS reverse proxy. Apply edge request and connection limits and configure proxy/observability systems not to log authorization headers, provider keys, request or response bodies. See [Vercel deployment](VERCEL_DEPLOYMENT.md) for configuration and verification.
 
-Public mode requires POSIX process deadlines. On Linux, child workers also apply an address-space limit; use container or OS limits for the whole service. PostgreSQL stores temporary session digests and accounting rows. Expired rows are deleted periodically and on new admissions; cancellation reservations remain until their worker exits or its deadline expires. Do not use this database as durable storage for user content.
+## Verification status
 
-## Evidence and remaining work
-
-Integration tests use an isolated PostgreSQL database to check session isolation and expiry, cross-instance admission limits, cancellation, and late-result rejection. The browser flow has been exercised through a local test ingress that simulated the public Host and Origin; it did not validate a real HTTPS proxy. No actual live OpenRouter credential or public deployment was tested. Run the complete CI matrix, dependency and secret scans, reverse-proxy and multi-instance deployment tests, and a security review for the actual hosting environment before accepting public traffic.
-
-A locally present private `.env` can cause the project's release scanner to fail. Keep it out of release artifacts; do not publish or inspect its contents as part of a normal build.
+Local tests cover signed-token portability, origin checks, instance-local limits, best-effort cancellation, the public API and packaged content. Actual Vercel behavior, Firewall configuration, and live provider requests still require a controlled deployment test. The optional PostgreSQL-backed SDK workflow store is separate and remains supported.

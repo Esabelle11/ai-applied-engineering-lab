@@ -5,6 +5,19 @@ This is a small study case for learning one useful AI-engineering pattern:
 before code generation.** It follows the attached Prompt Linter API route and
 uses one LLM agent, one output contract, and one real captured example.
 
+The playground's primary live review uses the runnable
+[`prompt_workflow.py`](prompt_workflow.py), which reuses the instruction and
+schema in `run.py`. Set `OPENROUTER_API_KEY` in the environment or `.env`, then:
+
+```sh
+uv run --extra providers python -m case_studies.prompt_forge.prompt_workflow \
+  --prompt "Build a portfolio website for my software projects."
+```
+
+This makes one OpenRouter model request and validates the result. The captured
+portfolio review remains available without a live call. The optional guided
+multi-agent walkthrough in the playground is a separate experience.
+
 ## Start here
 
 | Step | Do this | What you learn | Calls an LLM? |

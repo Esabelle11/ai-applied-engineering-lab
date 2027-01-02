@@ -2,7 +2,7 @@
 
 **Version:** 0.8.0 · **Status:** Local reference implementation, not a hosted production application.
 
-For the separate PostgreSQL-backed public mode, setup requirements, boundaries, and verification status, see [public hosting status](PUBLIC_HOSTING_STATUS.md).
+For the separate database-free public mode, setup requirements, boundaries, and verification status, see [public hosting status](PUBLIC_HOSTING_STATUS.md).
 
 ## Purpose
 

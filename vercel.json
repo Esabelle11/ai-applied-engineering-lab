@@ -1,9 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "installCommand": "uv sync --active --locked --no-dev --no-editable --extra playground --extra postgres --extra providers",
+  "installCommand": "uv sync --active --locked --no-dev --no-editable --extra playground --extra providers",
   "functions": {
     "app.py": {
-      "maxDuration": 60
+      "maxDuration": 300
     }
   }
 }

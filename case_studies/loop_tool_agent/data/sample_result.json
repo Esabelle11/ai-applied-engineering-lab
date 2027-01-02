@@ -1,0 +1,17 @@
+{
+  "label": "Example from the supplied screenshot",
+  "notice": "This illustrative multi-attempt output comes from the supplied screenshot. The browser runs a separate single attempt with a bounded calculator; it does not produce entropy or voting scores.",
+  "problem": "Solve 4 + x = 4 for x.",
+  "budget_seconds": 900,
+  "attempts": [
+    {"attempt": 9, "response_length": 61, "python_calls": 0, "python_errors": 0, "entropy": 0.532, "answer": "0"},
+    {"attempt": 10, "response_length": 66, "python_calls": 0, "python_errors": 0, "entropy": 0.569, "answer": "0"},
+    {"attempt": 5, "response_length": 71, "python_calls": 0, "python_errors": 0, "entropy": 0.483, "answer": "0"},
+    {"attempt": 11, "response_length": 72, "python_calls": 0, "python_errors": 0, "entropy": 0.461, "answer": "0"},
+    {"attempt": 3, "response_length": 81, "python_calls": 0, "python_errors": 0, "entropy": 0.481, "answer": "0"},
+    {"attempt": 2, "response_length": 86, "python_calls": 0, "python_errors": 0, "entropy": 0.579, "answer": "0"},
+    {"attempt": 1, "response_length": 102, "python_calls": 0, "python_errors": 0, "entropy": 0.631, "answer": "0"}
+  ],
+  "votes": [{"answer": "0", "votes": 7, "score": 13.267}],
+  "final_answer": "0"
+}

@@ -24,7 +24,7 @@ def main() -> None:
         from .public_app import PublicConfig, create_public_app
 
         config = PublicConfig(
-            database_url=os.getenv("PLAYGROUND_DATABASE_URL", ""),
+            session_secret=os.getenv("PLAYGROUND_SESSION_SECRET", "").encode("utf-8"),
             origin=os.getenv("PLAYGROUND_PUBLIC_ORIGIN", ""),
         )
         uvicorn.run(

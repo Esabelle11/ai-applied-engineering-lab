@@ -28,6 +28,160 @@ from applied_ai.reasoning import VerificationLoop
 
 ROOT = Path(__file__).resolve().parents[3]
 
+CASE_STUDIES = (
+    "autonomous_debate",
+    "citizen_assist",
+    "loop_tool_agent",
+    "prompt_forge",
+    "whybuddy",
+)
+
+CASE_MEDIA = {
+    "whybuddy-video": "whybuddy/data/bee_honey_replay/final_eebf368b7c694705b673059aa602c7a3.mp4",
+    "whybuddy-audio": "whybuddy/data/bee_honey_replay/eebf368b7c694705b673059aa602c7a3.mp3",
+    "debate-audio": "autonomous_debate/data/18ad16d6-8341-4b76-bb61-ed65ef4a1a94.mp3",
+    **{
+        f"whybuddy-slide-{index}": f"whybuddy/data/bee_honey_replay/slide_{index}.png"
+        for index in range(7)
+    },
+}
+
+
+def case_media_path(media_id: str) -> Path:
+    """Resolve only explicitly registered case-study replay media."""
+    if media_id not in CASE_MEDIA:
+        raise LookupError("Unknown case-study media")
+    root = (ROOT / "case_studies").resolve()
+    path = root / CASE_MEDIA[media_id]
+    if not path.is_file() or not path.resolve().is_relative_to(root):
+        raise LookupError("Case-study media unavailable")
+    return path
+
+
+def discover_case_study_sources() -> dict[str, list[dict[str, str]]]:
+    """Return readable Python sources for the five handbook case studies."""
+    root = (ROOT / "case_studies").resolve()
+    result: dict[str, list[dict[str, str]]] = {}
+    for study in CASE_STUDIES:
+        directory = root / study
+        files = []
+        if directory.is_dir() and not directory.is_symlink():
+            for path in sorted(directory.glob("*.py")):
+                if path.is_file() and not path.is_symlink() and path.resolve().parent == directory:
+                    files.append({"name": path.name, "source": path.read_text(encoding="utf-8")})
+        result[study] = files
+    return result
+
+
+def discover_case_study_overviews() -> dict[str, str]:
+    """Load optional overview.md files from registered case-study directories."""
+    root = (ROOT / "case_studies").resolve()
+    overviews: dict[str, str] = {}
+    for study in CASE_STUDIES:
+        directory = root / study
+        path = directory / "overview.md"
+        if (
+            directory.is_dir()
+            and not directory.is_symlink()
+            and path.is_file()
+            and not path.is_symlink()
+            and path.resolve().parent == directory
+        ):
+            overviews[study] = path.read_text(encoding="utf-8")
+    return overviews
+
+
+def civic_chat_examples() -> dict[str, Any]:
+    """Return the three illustrative civic conversations."""
+    path = ROOT / "case_studies" / "citizen_assist" / "data" / "chat_examples.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def math_sample_result() -> dict[str, Any]:
+    """Read the illustrative math-agent sample."""
+    path = ROOT / "case_studies" / "loop_tool_agent" / "data" / "sample_result.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def prompt_sample_result() -> dict[str, Any]:
+    """Return the captured PromptForge request and its validated analysis."""
+    from case_studies.prompt_forge.run import DEFAULT_PROMPT, captured_portfolio_analysis
+
+    return {"prompt": DEFAULT_PROMPT, "analysis": captured_portfolio_analysis()}
+
+
+def whybuddy_sample_result() -> dict[str, Any]:
+    """Return the saved lesson text and scene prompts for the media replay."""
+    from case_studies.whybuddy.run import REPLAY_PATH, replay
+
+    lesson = replay()
+    capture = json.loads(REPLAY_PATH.read_text(encoding="utf-8"))
+    return {
+        "question": lesson.question,
+        "script": lesson.script,
+        "imagePrompts": capture["imagePrompts"],
+    }
+
+
+def discover_case_runtime_sources() -> dict[str, dict[str, Any]]:
+    """Expose fixed simulation functions with their exact source locations."""
+    locations = {
+        "workflow": (Path(__file__), "execute"),
+        "prompt_review": (Path(__file__).with_name("case_workflows.py"), "review_prompt_offline"),
+        "prompt_agents": (
+            Path(__file__).with_name("case_workflows.py"),
+            "promptforge_agent_instruction",
+        ),
+        "calculator": (Path(__file__).with_name("case_calculator.py"), "calculate"),
+    }
+    result: dict[str, dict[str, Any]] = {}
+    for key, (path, name) in locations.items():
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(path))
+        node = next(
+            item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name == name
+        )
+        if key == "workflow":
+            node = next(
+                item
+                for item in node.body
+                if isinstance(item, ast.If)
+                and isinstance(item.test, ast.Compare)
+                and ast.get_source_segment(source, item.test)
+                == 'example_id == "case_workflow_step"'
+            )
+        result[key] = {
+            "filename": path.name,
+            "line": node.lineno,
+            "source": ast.get_source_segment(source, node),
+        }
+        if key == "workflow":
+            branches = {
+                "debate": 'case == "autonomous_debate"',
+                "math_agent": 'case == "math_agent"',
+                "civic_offline": 'case == "citizen_assist"',
+            }
+            for branch_name, condition in branches.items():
+                branch = next(
+                    item
+                    for item in ast.walk(node)
+                    if isinstance(item, ast.If)
+                    and ast.get_source_segment(source, item.test) == condition
+                )
+                result[branch_name] = {
+                    "filename": path.name,
+                    "line": branch.lineno,
+                    "source": ast.get_source_segment(source, branch),
+                }
+    return result
+
+
+def discover_math_practice() -> list[dict[str, Any]]:
+    """List the supplied practice questions without revealing their answers."""
+    from case_studies.loop_tool_agent.data import load_questions
+
+    return [{"id": question.index, "question": question.problem} for question in load_questions()]
+
 
 def build_sdk_zip() -> bytes:
     """Build an installable SDK source archive from a fixed allowlist."""
@@ -204,7 +358,7 @@ EXAMPLES = (
         "case_debate",
         "Autonomous Debate replay",
         "Case studies",
-        "Read a fixed debate transcript; no media is served.",
+        "Explore a saved debate and try a source-based discussion.",
         "fixture",
         "Fixed replay",
         "Show Debate replay",
@@ -213,7 +367,7 @@ EXAMPLES = (
         "case_whybuddy",
         "WhyBuddy replay",
         "Case studies",
-        "Read a fixed lesson; no media is served or generated.",
+        "Explore a saved illustrated lesson and create a lesson script.",
         "fixture",
         "Fixed replay",
         "Show WhyBuddy replay",
@@ -222,7 +376,7 @@ EXAMPLES = (
         "case_loop_agent",
         "Loop Tool Agent overview",
         "Case studies",
-        "Illustrate the bounded tool loop; no Python or model-generated code runs.",
+        "Explore an agent tool loop and try bounded arithmetic.",
         "fixture",
         "Fixed illustration",
         "Show tool loop overview",
@@ -430,6 +584,322 @@ def execute(
     model: str | None = None,
 ) -> dict[str, Any]:
     """Whitelisted, bounded SDK calls; never call arbitrary Python from user content."""
+    if example_id == "case_workflow_step":
+        from apps.playground.backend.case_workflows import prepare_step
+
+        case, step, prompt, previous = prepare_step(value)
+        if case == "autonomous_debate":
+            from case_studies.autonomous_debate.run import (
+                DebateTurn,
+                ResearchBrief,
+                TurnInstruction,
+                _live_prompt,
+            )
+
+            motion_line, separator, source = prompt.partition("\nSource: ")
+            if not separator or not motion_line.startswith("Motion: ") or not source.strip():
+                raise ValueError("Provide both a debate motion and source brief")
+            motion = motion_line.removeprefix("Motion: ").strip()
+            if not motion:
+                raise ValueError("Provide a debate motion")
+            schedule = (
+                TurnInstruction(
+                    "Moderator", "OPENING", "Introduce the motion and the source neutrally."
+                ),
+                TurnInstruction(
+                    "Speaker for", "BUILD", "Argue in favor using the supplied source."
+                ),
+                TurnInstruction(
+                    "Speaker against", "CLASH", "Challenge the argument using the supplied source."
+                ),
+                TurnInstruction(
+                    "Moderator", "CLOSING", "Summarize the positions and unresolved questions."
+                ),
+            )
+            step_index = ("Moderator", "Speaker for", "Speaker against", "Moderator summary").index(
+                step
+            )
+            if len(previous) != step_index:
+                raise ValueError("Complete the earlier debate turns first")
+            brief = ResearchBrief(
+                "Learner brief", "Learner supplied", "", (source.strip(),), motion, source.strip()
+            )
+            transcript = tuple(
+                DebateTurn(schedule[index].speaker, text, schedule[index].phase)
+                for index, text in enumerate(previous)
+            )
+            if live:
+                instruction = _live_prompt(brief, schedule[step_index], transcript)
+                return _live_generate(example_id, instruction, api_key=api_key, model=model)
+            snippets = (
+                f"Motion: {motion}\nSource: {source.strip()}",
+                f"For: Consider how the source might support '{motion}'. Evidence to examine: {source.strip()}",
+                f"Against: Consider what the source leaves unresolved before accepting '{motion}'. Source: {source.strip()}",
+                "Compare both positions against the source. Identify missing evidence before deciding.",
+            )
+            return _result(
+                example=example_id,
+                input_text=prompt,
+                output=snippets[step_index],
+                trace=[{"step": step, "status": "completed"}],
+                notes="Offline debate guide based on the supplied source; no model was called.",
+            )
+        if case == "math_agent" and not live:
+            raise ValueError(
+                "The math agent requires live mode; use the offline calculator instead"
+            )
+        if live:
+            if case == "math_agent":
+                from apps.playground.backend.case_calculator import calculate
+
+                if step == "Request calculation":
+                    instruction = (
+                        "Return one JSON object with key expression. Its value must be a single "
+                        "arithmetic expression using numbers, parentheses and + - * / %. "
+                        f"Do not use Python code. Problem: {prompt}"
+                    )
+                    response = _live_generate(example_id, instruction, api_key=api_key, model=model)
+                    try:
+                        action = json.loads(response["output"])
+                        expression = action["expression"]
+                        if not isinstance(expression, str):
+                            raise ValueError
+                    except (ValueError, TypeError, KeyError):
+                        raise ValueError(
+                            "The model did not return a valid calculator expression"
+                        ) from None
+                    answer, steps = calculate(expression)
+                    # Keep the handoff compact: the next request validates this JSON,
+                    # while the full operation list is returned separately for display.
+                    response["output"] = json.dumps({"expression": expression, "result": answer})
+                    response["trace"].extend(
+                        {"step": calculation, "status": "completed"} for calculation in steps
+                    )
+                    response["trace"].append({"step": "bounded calculator", "status": "completed"})
+                    return response
+                if len(previous) != 1:
+                    raise ValueError("Complete the calculator step before submitting an answer")
+                try:
+                    calculation = json.loads(previous[0])
+                    expression = calculation["expression"]
+                    verified, _ = calculate(expression)
+                    if verified != calculation["result"]:
+                        raise ValueError
+                except (ValueError, TypeError, KeyError, json.JSONDecodeError):
+                    raise ValueError("Invalid previous calculator result") from None
+                payload = json.loads(value)
+                dataset_id = payload.get("dataset_id")
+                question = None
+                if dataset_id is not None:
+                    from case_studies.loop_tool_agent.data import load_questions
+
+                    if type(dataset_id) is not int:
+                        raise ValueError("Invalid practice problem")
+                    question = next(
+                        (item for item in load_questions() if item.index == dataset_id), None
+                    )
+                    if question is None or question.problem != prompt:
+                        raise ValueError(
+                            "The selected practice problem does not match the question"
+                        )
+                instruction = (
+                    f"Solve this problem: {prompt}. A calculator verified {expression} = {verified}. "
+                    + (
+                        "Return only the final numerical answer; do not include explanation."
+                        if question
+                        else "Give your final answer and explain any limitations. Do not claim other tools ran."
+                    )
+                )
+                response = _live_generate(example_id, instruction, api_key=api_key, model=model)
+                if question:
+                    try:
+                        candidate = response["output"].strip()
+                        if not re.fullmatch(r"[+-]?[0-9]+(?:\.[0-9]+)?", candidate):
+                            raise ValueError
+                        matches = Decimal(candidate) == Decimal(question.expected)
+                    except (InvalidOperation, ValueError):
+                        response["validation"] = {
+                            "status": "unavailable",
+                            "check": "dataset_answer",
+                        }
+                    else:
+                        response["validation"] = {
+                            "status": "passed" if matches else "failed",
+                            "check": "dataset_answer",
+                            "problem_id": dataset_id,
+                        }
+                return response
+            if case in {"prompt_forge_single", "whybuddy", "citizen_assist"}:
+                from case_studies.prompt_forge.run import analyze_prompt
+
+                if api_key is None:
+                    selected = ProviderFactory(dotenv=ROOT / ".env").create(allow_live=True)
+                    provider, model_id = selected.provider, selected.model
+                else:
+                    from applied_ai.providers.openrouter_provider import OpenRouterProvider
+
+                    model_id = model or "openrouter/free"
+                    if not re.fullmatch(
+                        r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+:free|openrouter/free", model_id
+                    ):
+                        raise ValueError("Choose the free router or a free model")
+                    if not api_key.strip() or len(api_key) > 512:
+                        raise ValueError("A valid OpenRouter key is required")
+                    # Leave time for validation and cleanup within the public worker deadline.
+                    provider = OpenRouterProvider(api_key=api_key, timeout_seconds=15)
+                try:
+                    if provider.name == "mock":
+                        raise ValueError("Live mode requires a non-mock provider")
+                    start = perf_counter()
+                    if case == "whybuddy":
+                        from case_studies.whybuddy.run import generate_lesson
+
+                        analysis = asdict(generate_lesson(provider, model_id, prompt))
+                        trace_step = "generate_lesson"
+                    elif case == "citizen_assist":
+                        from case_studies.citizen_assist.run import (
+                            _load_routes,
+                            _resolve_route,
+                            generate_decision,
+                        )
+
+                        routes = _load_routes()
+                        decision = generate_decision(provider, model_id, prompt, routes)
+                        route, status = _resolve_route(decision, routes)
+                        analysis = {
+                            "decision": asdict(decision),
+                            "route": asdict(route) if route else None,
+                            "routing_status": status,
+                        }
+                        trace_step = "generate_decision and _resolve_route"
+                    else:
+                        analysis = analyze_prompt(provider, model_id, prompt)
+                        trace_step = "analyze_prompt"
+                    return _result(
+                        example=example_id,
+                        input_text=prompt,
+                        output=json.dumps(analysis, ensure_ascii=False, indent=2),
+                        provider=provider.name,
+                        model=model_id,
+                        elapsed=perf_counter() - start,
+                        trace=[{"step": trace_step, "status": "completed"}],
+                        notes="Live structured case-study result.",
+                    )
+                finally:
+                    close = getattr(provider, "close", None)
+                    if callable(close):
+                        close()
+            if case != "prompt_forge":
+                raise ValueError("Unknown live case study workflow")
+            from apps.playground.backend.case_workflows import promptforge_agent_instruction
+
+            instruction = promptforge_agent_instruction(prompt, step, previous)
+            return _live_generate(example_id, instruction, api_key=api_key, model=model)
+        start = perf_counter()
+        if case == "citizen_assist":
+            from case_studies.citizen_assist.run import _load_routes
+
+            routes = _load_routes()
+            report, separator, location = prompt.partition("\nLocation: ")
+            category = next(
+                (
+                    route
+                    for route in routes
+                    if route.category.lower().replace("_", " ") in report.lower()
+                ),
+                None,
+            )
+            ready = bool(category and separator and location.strip())
+            if not category:
+                question = "Is this about a streetlight, waste collection, or road hazard?"
+            elif not ready:
+                question = "Where is the issue located?"
+            else:
+                question = None
+            output = json.dumps(
+                {
+                    "decision": {
+                        "category": category.category if category else "NONE",
+                        "ready_for_submission": ready,
+                        "follow_up_question": question,
+                    },
+                    "route": asdict(category) if ready and category else None,
+                    "routing_status": "READY_FOR_REVIEW" if ready else "NEEDS_MORE_INFORMATION",
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        elif case in {"prompt_forge", "prompt_forge_single"}:
+            from apps.playground.backend.case_workflows import review_prompt_offline
+
+            output = review_prompt_offline(prompt, step, previous)
+        else:
+            from case_studies.whybuddy.run import DEFAULT_QUESTION, REPLAY_PATH, replay
+
+            if prompt.casefold().rstrip("? ") != DEFAULT_QUESTION.casefold().rstrip("? "):
+                raise ValueError(
+                    "The offline lesson uses the saved bee question; use live mode for a new question"
+                )
+            lesson = replay()
+            capture = json.loads(REPLAY_PATH.read_text(encoding="utf-8"))
+            output = {
+                "Outline lesson": f"Question: {lesson.question}\nThe saved lesson includes seven illustrated scenes and narration.",
+                "Write slide scripts": lesson.script,
+                "Suggest image prompts": json.dumps(
+                    capture["imagePrompts"], ensure_ascii=False, indent=2
+                ),
+            }[step]
+        return _result(
+            example=example_id,
+            input_text=prompt,
+            output=output,
+            elapsed=perf_counter() - start,
+            trace=[{"step": step, "status": "completed"}],
+            notes="Guided offline illustration; no model call was made.",
+        )
+    if example_id == "case_math_calculator":
+        if live:
+            raise ValueError("The calculator runs offline")
+        from apps.playground.backend.case_calculator import calculate
+
+        start = perf_counter()
+        dataset_id = None
+        expression = value
+        if value.lstrip().startswith("{"):
+            try:
+                payload = json.loads(value)
+                expression = payload["expression"]
+                dataset_id = payload["dataset_id"]
+                if not isinstance(expression, str) or type(dataset_id) is not int:
+                    raise ValueError
+            except (ValueError, TypeError, KeyError):
+                raise ValueError("Invalid practice problem or expression") from None
+        answer, steps = calculate(expression)
+        validation = None
+        if dataset_id is not None:
+            from case_studies.loop_tool_agent.data import load_questions
+
+            question = next((item for item in load_questions() if item.index == dataset_id), None)
+            if question is None:
+                raise ValueError("Unknown dataset practice problem")
+            try:
+                matches = Decimal(str(answer)) == Decimal(question.expected)
+            except InvalidOperation:
+                raise ValueError("The practice answer cannot be checked") from None
+            validation = {
+                "status": "passed" if matches else "failed",
+                "check": "dataset_answer",
+                "problem_id": dataset_id,
+            }
+        return _result(
+            example=example_id,
+            input_text=expression,
+            output=str(answer),
+            elapsed=perf_counter() - start,
+            trace=[{"step": step, "status": "completed"} for step in steps],
+            validation=validation,
+            notes="Bounded arithmetic calculator; no model-generated code is executed.",
+        )
     if example_id not in INDEX:
         raise ValueError("Unknown executable example")
     if not isinstance(value, str) or not value.strip() or len(value) > 500:
@@ -467,10 +937,31 @@ def execute(
                 "routing_status": citizen.routing_status,
             }
         elif example_id == "case_debate":
+            from case_studies.autonomous_debate.run import RESEARCH_PATH, _read_object
             from case_studies.autonomous_debate.run import replay as debate_replay
 
             debate = debate_replay()
+            research = _read_object(RESEARCH_PATH, "research")
             payload = {
+                "sample_input": {
+                    "signal": {
+                        key: research["signal"][key] for key in ("title", "source", "publishedAt")
+                    },
+                    "facts": {"facts": research["facts"]["facts"]},
+                    "debate": {key: research["debate"][key] for key in ("topic", "background")},
+                },
+                "metadata": {
+                    "signal": {"description": research["signal"]["description"]},
+                    "facts": {key: research["facts"][key] for key in ("entities", "themes")},
+                    "mode": research["mode"],
+                    "intensity": research["intensity"],
+                    "debate": {
+                        key: research["debate"][key]
+                        for key in ("framing", "emotion", "controversy")
+                    },
+                    "evaluation": research["evaluation"],
+                    "average_eval": research["average_eval"],
+                },
                 "topic": debate.topic,
                 "transcript": [asdict(turn) for turn in debate.transcript],
             }

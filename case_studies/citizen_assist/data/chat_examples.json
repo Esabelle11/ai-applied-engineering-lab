@@ -1,0 +1,19 @@
+{
+  "notice": "Illustrative demo conversations; the information and agencies are fictional, and no reports were submitted.",
+  "scenarios": [
+    {"id": "information", "label": "Information", "description": "A resident asks about getting around.", "messages": [
+      {"role": "user", "text": "How can I get around the city?"},
+      {"role": "assistant", "text": "In this demo, the city has bus and train services. Check the transport operator's official channels for current routes, fares, and schedules.", "metadata": {"intent": "INFORMATION", "information_id": "TRANSIT", "information_title": "Demo city transit"}}
+    ]},
+    {"id": "report", "label": "Report", "description": "A resident reports a streetlight and supplies the location.", "messages": [
+      {"role": "user", "text": "A streetlight is broken."},
+      {"role": "assistant", "text": "I can help prepare a demo report. Please provide the location. No report has been submitted.", "metadata": {"intent": "REPORT", "category": "STREETLIGHT", "missing_fields": ["location"], "status": "needs_details"}},
+      {"role": "user", "text": "It is at 18 River Walk."},
+      {"role": "assistant", "text": "I prepared a demo report for Demo Public Works — Street Lighting: a broken streetlight at 18 River Walk. This is ready for review; no report has been submitted.", "metadata": {"intent": "REPORT", "category": "STREETLIGHT", "missing_fields": [], "route": "Demo Public Works — Street Lighting", "status": "ready_for_review"}}
+    ]},
+    {"id": "chat", "label": "General chat", "description": "A resident starts a conversation.", "messages": [
+      {"role": "user", "text": "Hello! What can you help me with?"},
+      {"role": "assistant", "text": "Hello! I can answer questions using the demo information base or help prepare a municipal issue for review. What would you like to talk about?", "metadata": {"intent": "CHAT"}}
+    ]}
+  ]
+}

@@ -190,11 +190,16 @@ def generate_decision(
     output_spec = StructuredOutputSpec(
         "citizen_assist_decision", _decision_schema(tuple(route.category for route in routes))
     )
+    instruction = _system_instruction(routes)
+    if not provider.capabilities.structured_output:
+        instruction += "\n\nReturn valid JSON matching this schema:\n" + json.dumps(
+            output_spec.schema, ensure_ascii=False
+        )
     response = provider.generate(
         LLMRequest(
             model=model,
             messages=(
-                Message("system", _system_instruction(routes)),
+                Message("system", instruction),
                 Message("user", message.strip()),
             ),
             max_output_tokens=800,

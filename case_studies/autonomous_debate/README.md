@@ -10,6 +10,24 @@ reviewed research brief -> fixed debate director -> bounded speaker turns -> tra
 
 The saved replay uses the supplied Hackaday research record, the first episode from `episodes.json`, and its matching MP3. They are copied into `data/`, so replay is self-contained and never makes a provider or network call.
 
+[`debate_workflow.py`](debate_workflow.py) runs the complete live workflow: it
+reads a research brief, generates seven turns with OpenRouter, renders each turn
+with TTS.ai, and writes an MP3. It prints the transcript and speaker timeline as
+JSON. [`models.py`](models.py) holds the shared data types; [`run.py`](run.py)
+also supports the saved replay and the older command-line options. The saved
+sample is a historical 15-turn recording, not output from this workflow.
+
+```sh
+# Set OPENROUTER_API_KEY and TTS_AI_KEY in the environment or .env first.
+uv run --extra providers python -m case_studies.autonomous_debate.debate_workflow
+# Optional: --input path/to/research.json --output path/to/debate.mp3 --model provider/model
+```
+
+The input uses the same `signal`, `facts`, and `debate` fields as the bundled
+research JSON. The workflow requires `ffprobe` and makes seven model calls and
+seven TTS requests. It refuses to replace an existing MP3. The timeline records
+measured segment boundaries; it is not word-level subtitle timing.
+
 ```sh
 uv run python -m case_studies.autonomous_debate.run --replay
 uv run python -m case_studies.autonomous_debate.run --live

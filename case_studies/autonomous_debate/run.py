@@ -2,170 +2,43 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from pathlib import Path
-from types import MappingProxyType
 from typing import Any
 
-from applied_ai.core import ConfigurationError, LLMProvider, LLMRequest, Message
+from applied_ai.core import ConfigurationError
 from applied_ai.media import (
-    AudioTimelineEntry,
-    SpeechSegment,
-    SpeechSynthesizer,
     TtsAiProvider,
-    render_mp3_segments,
-    write_mp3,
 )
 from applied_ai.providers.factory import ProviderFactory
 
+from .debate_workflow import (
+    LIVE_SCHEDULE as LIVE_SCHEDULE,
+)
+from .debate_workflow import (
+    RESEARCH_PATH as RESEARCH_PATH,
+)
+from .debate_workflow import (
+    _live_prompt as _live_prompt,
+)
+from .debate_workflow import (
+    _load_research,
+    _read_object,
+    _required_text,
+    generate_live_debate,
+    synthesize_episode_audio,
+)
+from .models import AudioArtifact, DebateResult, DebateTurn
+from .models import ResearchBrief as ResearchBrief
+from .models import TurnInstruction as TurnInstruction
+
 DATA_DIR = Path(__file__).resolve().parent / "data"
-RESEARCH_PATH = DATA_DIR / "research_disk_polishing_replay.json"
 EPISODE_PATH = DATA_DIR / "episode_replay.json"
 AUDIO_PATH = DATA_DIR / "18ad16d6-8341-4b76-bb61-ed65ef4a1a94.mp3"
 
 PHASE_ORDER = ("OPENING", "BUILD", "CLASH", "CONSOLIDATION", "CLOSING")
 REPLAY_SPEAKERS = ("Marcus", "Sarah", "Alex")
-
-
-@dataclass(frozen=True, slots=True)
-class ResearchBrief:
-    """The reviewed source record; this example intentionally does no web research."""
-
-    title: str
-    source: str
-    published_at: str
-    facts: tuple[str, ...]
-    topic: str
-    background: str
-
-
-@dataclass(frozen=True, slots=True)
-class DebateTurn:
-    speaker: str
-    text: str
-    phase: str
-
-
-@dataclass(frozen=True, slots=True)
-class AudioArtifact:
-    """A local recording and the measured, speaker-level timing metadata."""
-
-    path: Path
-    duration_seconds: float
-    timeline: tuple[AudioTimelineEntry, ...] = ()
-
-
-@dataclass(frozen=True, slots=True)
-class DebateResult:
-    topic: str
-    background: str
-    research: ResearchBrief
-    transcript: tuple[DebateTurn, ...]
-    debate_package: Mapping[str, Any]
-    provider: str
-    model: str
-    audio: AudioArtifact | None = None
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "debate_package", MappingProxyType(dict(self.debate_package)))
-
-    # These aliases keep the original graph-oriented case-study API usable for
-    # callers that only need to know whether the directed discussion finished.
-    @property
-    def completed(self) -> bool:
-        return True
-
-    @property
-    def history(self) -> tuple[str, ...]:
-        return ("opening", "optimist", "skeptic", "synthesis")
-
-    @property
-    def data(self) -> Mapping[str, str]:
-        closing = next(
-            (turn.text for turn in reversed(self.transcript) if turn.speaker == "Marcus"), ""
-        )
-        return MappingProxyType({"synthesis": closing})
-
-
-@dataclass(frozen=True, slots=True)
-class TurnInstruction:
-    speaker: str
-    phase: str
-    task: str
-
-
-LIVE_SCHEDULE = (
-    TurnInstruction("Marcus", "OPENING", "Introduce the question and the trade-off neutrally."),
-    TurnInstruction("Alex", "BUILD", "Make the strongest practical case for adoption."),
-    TurnInstruction("Sarah", "BUILD", "Make the strongest safety-first case against adoption."),
-    TurnInstruction(
-        "Marcus", "CLASH", "Ask each side to address the other side's strongest point."
-    ),
-    TurnInstruction(
-        "Alex", "CLASH", "Respond directly to the safety concern and concede one limit."
-    ),
-    TurnInstruction(
-        "Sarah", "CLASH", "Respond directly to the access concern and concede one limit."
-    ),
-    TurnInstruction(
-        "Marcus",
-        "CLOSING",
-        "Summarize agreement, disagreement, and one evidence-based next step. Do not pick a winner.",
-    ),
-)
-
-SPEAKER_VOICES = {
-    "Marcus": "am_adam",
-    "Alex": "bm_george",
-    "Sarah": "af_bella",
-}
-
-
-def _read_object(path: Path, label: str) -> Mapping[str, Any]:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError as exc:
-        raise ValueError(f"Missing {label} fixture: {path.name}") from exc
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"Invalid JSON in {label} fixture: {path.name}") from exc
-    if not isinstance(payload, Mapping):
-        raise ValueError(f"{label} fixture must contain a JSON object")
-    return payload
-
-
-def _required_text(payload: Mapping[str, Any], key: str, label: str) -> str:
-    value = payload.get(key)
-    if not isinstance(value, str) or not value.strip():
-        raise ValueError(f"{label} needs a non-empty {key!r}")
-    return value.strip()
-
-
-def _load_research() -> ResearchBrief:
-    payload = _read_object(RESEARCH_PATH, "research")
-    signal = payload.get("signal")
-    facts_payload = payload.get("facts")
-    debate = payload.get("debate")
-    if not all(isinstance(value, Mapping) for value in (signal, facts_payload, debate)):
-        raise ValueError("Research fixture needs signal, facts, and debate objects")
-    facts = facts_payload.get("facts")
-    if (
-        not isinstance(facts, list)
-        or not facts
-        or not all(isinstance(fact, str) and fact.strip() for fact in facts)
-    ):
-        raise ValueError("Research fixture needs a non-empty facts list")
-    title = _required_text(signal, "title", "research signal")
-    if title != "Disk Polishing Goes Open Source - Hackaday":
-        raise ValueError("Replay research fixture is not the selected Hackaday record")
-    return ResearchBrief(
-        title=title,
-        source=_required_text(signal, "source", "research signal"),
-        published_at=_required_text(signal, "publishedAt", "research signal"),
-        facts=tuple(fact.strip() for fact in facts),
-        topic=_required_text(debate, "topic", "research debate"),
-        background=_required_text(debate, "background", "research debate"),
-    )
 
 
 def _validate_transcript(payload: object) -> tuple[DebateTurn, ...]:
@@ -198,6 +71,8 @@ def _validate_transcript(payload: object) -> tuple[DebateTurn, ...]:
 def replay() -> DebateResult:
     """Load the supplied research record, first saved episode, and its MP3 offline."""
     research = _load_research()
+    if research.title != "Disk Polishing Goes Open Source - Hackaday":
+        raise ValueError("Replay research fixture is not the selected Hackaday record")
     episode = _read_object(EPISODE_PATH, "episode")
     topic = _required_text(episode, "topic", "episode")
     if topic != research.topic:
@@ -220,83 +95,6 @@ def replay() -> DebateResult:
         provider="replay",
         model="stored-episode",
         audio=AudioArtifact(AUDIO_PATH, float(duration)),
-    )
-
-
-def _live_prompt(
-    research: ResearchBrief, instruction: TurnInstruction, transcript: Sequence[DebateTurn]
-) -> str:
-    history = "\n".join(f"{turn.speaker}: {turn.text}" for turn in transcript[-4:]) or "(none)"
-    facts = "\n".join(f"- {fact}" for fact in research.facts)
-    return f"""You are {instruction.speaker} in a short technical podcast debate.
-Topic: {research.topic}
-Reviewed source facts (use only these as factual claims):
-{facts}
-
-Phase: {instruction.phase}
-Your task: {instruction.task}
-Recent transcript:
-{history}
-
-Speak in 55 words or fewer. Clearly label uncertain claims as questions or opinions.
-Do not invent test results, standards, product capabilities, statistics, or sources."""
-
-
-def generate_live_debate(
-    provider: LLMProvider, model: str, research: ResearchBrief
-) -> DebateResult:
-    """Generate a seven-turn, fact-bounded debate; audio is deliberately not generated."""
-    transcript: list[DebateTurn] = []
-    for instruction in LIVE_SCHEDULE:
-        response = provider.generate(
-            LLMRequest(
-                model,
-                (Message("user", _live_prompt(research, instruction, transcript)),),
-                max_output_tokens=160,
-                temperature=0.35,
-            )
-        )
-        text = response.text.strip()
-        if not text:
-            raise ValueError(f"{instruction.speaker} returned an empty debate turn")
-        transcript.append(DebateTurn(instruction.speaker, text, instruction.phase))
-    return DebateResult(
-        topic=research.topic,
-        background=research.background,
-        research=research,
-        transcript=tuple(transcript),
-        debate_package={},
-        provider=provider.name,
-        model=model,
-    )
-
-
-def synthesize_episode_audio(
-    result: DebateResult,
-    *,
-    output_path: Path,
-    synthesizer: SpeechSynthesizer,
-    overwrite: bool = False,
-    duration_reader: Callable[[bytes], float] | None = None,
-) -> DebateResult:
-    """Render every ordered debate line with its mapped voice and save one MP3.
-
-    The caller supplies a concrete synthesizer so tests can use a local fake
-    and the case study never turns a replay into a network call accidentally.
-    """
-    render_options: dict[str, Any] = {}
-    if duration_reader is not None:
-        render_options["duration_reader"] = duration_reader
-    rendered = render_mp3_segments(
-        tuple(SpeechSegment(turn.speaker, turn.text) for turn in result.transcript),
-        voices=SPEAKER_VOICES,
-        synthesizer=synthesizer,
-        **render_options,
-    )
-    path = write_mp3(output_path, rendered, overwrite=overwrite)
-    return replace(
-        result,
-        audio=AudioArtifact(path, rendered.duration_seconds, rendered.timeline),
     )
 
 

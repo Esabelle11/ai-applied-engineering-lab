@@ -1,5 +1,27 @@
 # CitizenAssist — One-Call Intake and Local Routing
 
+## Conversational case study
+
+[`chat_workflow.py`](chat_workflow.py) is the newer, multi-turn chatbot used by
+the playground. It classifies each message as information, report, or general
+chat. Information is drawn from the fictional
+[`data/information_base.json`](data/information_base.json); report destinations
+come from [`data/agency_routes.json`](data/agency_routes.json). It returns reply
+metadata and never submits a report. The three conversations in
+[`data/chat_examples.json`](data/chat_examples.json) are illustrative examples.
+
+```sh
+# Set OPENROUTER_API_KEY or GROQ_API_KEY in your environment or .env.
+uv run --extra providers python -m case_studies.citizen_assist.chat_workflow --provider openrouter
+# Use --provider groq to use the Groq model instead.
+```
+
+The app selects `openrouter/free` or `llama-3.1-8b-instant` respectively. Free
+access, provider availability and limits depend on the provider and account.
+The code below documents the older, separate `run.py` intake example.
+
+## Original intake example
+
 **Problem:** A civic intake assistant must decide whether a message is a report,
 ask for missing details, and avoid letting an LLM invent an agency destination.
 

@@ -2,6 +2,20 @@
 
 This case study is a small, readable version of a tool-using math agent.
 
+The playground uses [`one_question.py`](one_question.py), a separate runnable
+single-question workflow with a restricted arithmetic calculator and an event
+log. It does not execute model-generated Python. With an OpenRouter key, run:
+
+```bash
+uv run --extra providers python -m case_studies.loop_tool_agent.one_question --question 1
+```
+
+The browser also accepts a custom question. The calculator supports basic
+arithmetic only, so it cannot solve every problem in the dataset. The saved
+[`data/sample_result.json`](data/sample_result.json) transcribes the illustrative
+multi-attempt screenshot and is not output from this single-attempt workflow.
+The original local runner below remains available for trusted experiments.
+
 ```text
 LLM → Python tool request → Jupyter execution → tool feedback → LLM → consensus
 ```

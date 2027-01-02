@@ -1,5 +1,18 @@
 # WhyBuddy — Question to Learning Video
 
+The playground's **Try it** page generates a new narration script and visual
+scene prompts using the runnable [`lesson_workflow.py`](lesson_workflow.py):
+
+```sh
+# Set OPENROUTER_API_KEY in the environment or .env.
+uv run --extra providers python -m case_studies.whybuddy.lesson_workflow \
+  --question "Why do leaves change color?"
+```
+
+This makes one OpenRouter model call and returns text only. The playground's
+Sample result presents the saved bee video and illustrations. To create a new
+video locally, use the separate full-media command described below.
+
 WhyBuddy has two complete modes:
 
 ```text

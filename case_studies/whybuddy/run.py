@@ -136,11 +136,16 @@ def generate_lesson(provider: LLMProvider, model: str, question: str) -> Lesson:
     if not question.strip():
         raise ValueError("Question must not be empty")
     output_spec = StructuredOutputSpec("whybuddy_lesson", LESSON_SCHEMA)
+    instruction = LESSON_SYSTEM
+    if not provider.capabilities.structured_output:
+        instruction += "\n\nReturn valid JSON matching this schema:\n" + json.dumps(
+            output_spec.schema, ensure_ascii=False
+        )
     response = provider.generate(
         LLMRequest(
             model,
             (
-                Message("system", LESSON_SYSTEM),
+                Message("system", instruction),
                 Message("user", f"Student question:\n\n{question.strip()}"),
             ),
             max_output_tokens=1_000,
